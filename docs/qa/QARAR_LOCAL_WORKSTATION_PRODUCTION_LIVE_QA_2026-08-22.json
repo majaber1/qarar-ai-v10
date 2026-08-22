@@ -250,7 +250,81 @@
       ],
       "total_tokens": 98244,
       "estimated_cost_usd": 0.2059
-    }
+    },
+    "note": "Historical breakdown from before the section 8 agent-reliability fix; kept as accurate record of cases 1/2/3. See agent_reliability_fix below for the post-fix state."
+  },
+  "agent_reliability_fix": {
+    "root_causes": [
+      {
+        "id": 1,
+        "location": "backend/app/services/agents/base.py ask_json()",
+        "description": "Returned whatever type json.loads() produced without validating it was a dict",
+        "fix": "Validates isinstance(parsed, dict); retries once with corrective instruction if not; raises a clear diagnostic ValueError if the retry also fails (still triggers the existing, explicitly-marked mock fallback, now with accurate fallback_reason)"
+      },
+      {
+        "id": 2,
+        "location": "backend/app/services/agents/base.py mk()",
+        "description": "Called .get() on each item of the findings list assuming every item was a dict; the loose 'findings': [] schema hint invited the model to return plain strings, crashing with the identical generic error and bypassing fix #1 entirely",
+        "fix": "Non-dict findings items are normalized into a Finding using the item as the label, instead of crashing",
+        "note": "This was the dominant real-world trigger — fix #1 alone did not resolve the production symptom; a retest after fix #1 only still showed the old error text for evidence/cloud/options/chief_advisor"
+      }
+    ],
+    "commits": ["ebdc86e479b75b524d6cb7aa6d6aa376d4fa36c8", "d3a8d35"],
+    "tests_added": 8,
+    "tests_file": "backend/tests/test_agent_json_handling.py",
+    "full_suite_result": "79 passed, 0 failed",
+    "alembic_check": "no drift",
+    "backend_deployment_id": "dpl_97hJ1fctWXUwdw1JkndK3dvKLaJH",
+    "backend_deployment_url": "https://qarar-ai-backend.vercel.app",
+    "deployment_notes": "Deployed with --force (no build cache) after the first deploy of fix #1 alone was masked by a stale build cache and did not initially rule out whether fix #1 was sufficient",
+    "health_after_deploy": {"status": "ok", "version": "10.0.0-beta.1", "ai_enabled": true, "provider": "openai", "database": "postgresql", "auth": "required"},
+    "retest_cases": {"sabic": 7, "aramco": 8, "shaqra": 9},
+    "agent_table": [
+      {"agent": "evidence", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18687, "error": null},
+      {"agent": "risk", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18953, "error": null},
+      {"agent": "cloud", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18687, "error": null},
+      {"agent": "compliance", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 19248, "error": null},
+      {"agent": "options", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 22070, "error": null},
+      {"agent": "scoring", "case": "SABIC-7", "selected": true, "source": "DETERMINISTIC", "result": "success", "tokens": null, "error": null},
+      {"agent": "critic", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 44053, "error": null},
+      {"agent": "chief_advisor", "case": "SABIC-7", "selected": true, "source": "REAL_OPENAI", "result": "success (deferred recommendation)", "tokens": 43488, "error": null},
+      {"agent": "evidence", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 20037, "error": null},
+      {"agent": "risk", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 20031, "error": null},
+      {"agent": "policy", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 20328, "error": null},
+      {"agent": "compliance", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 20418, "error": null},
+      {"agent": "options", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 22768, "error": null},
+      {"agent": "scoring", "case": "Aramco-8", "selected": true, "source": "DETERMINISTIC", "result": "success", "tokens": null, "error": null},
+      {"agent": "critic", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 43880, "error": null},
+      {"agent": "chief_advisor", "case": "Aramco-8", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 42759, "error": null},
+      {"agent": "evidence", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18761, "error": null},
+      {"agent": "risk", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18660, "error": null},
+      {"agent": "cloud", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 18712, "error": null},
+      {"agent": "compliance", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 19548, "error": null},
+      {"agent": "options", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 22282, "error": null},
+      {"agent": "scoring", "case": "Shaqra-9", "selected": true, "source": "DETERMINISTIC", "result": "success", "tokens": null, "error": null},
+      {"agent": "critic", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 44292, "error": null},
+      {"agent": "chief_advisor", "case": "Shaqra-9", "selected": true, "source": "REAL_OPENAI", "result": "success", "tokens": 43644, "error": null}
+    ],
+    "summary": {
+      "real_openai_selected_agents": "21/21",
+      "deterministic_scoring_agents": "3/3",
+      "mock_fallback": 0,
+      "failed": 0,
+      "deterministic_scoring_verdict": "PASS",
+      "provenance_verdict": "PASS",
+      "recommendation_verdict": "PASS",
+      "persistence_verdict": "PASS"
+    },
+    "agent_notes": {
+      "chief_advisor": "Confirmed live and real on all 3 cases; on SABIC-7 produced a genuinely reasoned deferral (recommended_option_id: null) citing insufficient verifiable evidence and explicitly noting the case is synthetic",
+      "options": "Confirmed live and real; observed to restructure/re-synthesize option IDs and criterion_scores rather than strictly preserving original input — a product-behavior observation, not a defect",
+      "data_governance": "NOT_SELECTED in all 3 retest cases (case-dependent planner selection); fix is agent-agnostic so no reason to expect different behavior, but not independently re-confirmed live in this pass",
+      "critic": "REAL_OPENAI on all 3 cases",
+      "cloud": "REAL_OPENAI when selected (SABIC-7, Shaqra-9); NOT_SELECTED for Aramco-8",
+      "financial": "NOT_SELECTED in all 3 retest cases",
+      "policy": "REAL_OPENAI when selected (Aramco-8)"
+    },
+    "final_functional_verdict": "FUNCTIONALLY READY (Deployment Protection explicitly excluded from this verdict per instruction)"
   },
   "verdict": "CONDITIONAL GO — SECURITY SETTING MUST BE RESTORED (Vercel SSO Deployment Protection scope on qarar-ai-v10.vercel.app). Becomes PRODUCTION GO once that single setting is restored and confirmed."
 }

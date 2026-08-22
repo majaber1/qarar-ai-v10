@@ -1,6 +1,6 @@
 # Qarar V10 — Production Recovery + Complete Live QA Report
 
-**Date:** 2026-08-22 (continuation run, same day as the original live-QA pass documented below in the "original run" section; this is the final, gap-closing pass)
+**Date:** 2026-08-22 (continuation run, same day as the original live-QA pass documented below; this is the final, gap-closing pass, followed by the AI Agent Reliability Fix in §9 below)
 **Target:** `https://qarar-ai-v10.vercel.app` (production frontend, real Chromium via Playwright + direct HTTPS API calls), `https://qarar-ai-backend.vercel.app` (production backend)
 **Executed by:** Claude Code, from the local workstation, using the authenticated Vercel CLI, an authenticated Neon CLI session, real Playwright browser automation, and direct HTTPS calls against the live deployment. No mocks, no local/dev servers used as evidence.
 **Scope:** production recovery (frontend alias + database migration) followed by a complete live QA journey across 3 synthetic tenants, then closing all previously-NOT_EXECUTED gaps (English UI, remaining templates, reject/defer workflow, audit trail, exact AI model, precise agent-reality breakdown), per explicit user authorization.
@@ -290,9 +290,111 @@ Prior run's screenshots (kept, not overwritten, per "preserve valid QA artifacts
 ## 7. Remaining blockers
 
 1. **Vercel SSO Deployment Protection scope on `qarar-ai-v10` needs manual restoration** (see callout + §6.1). This is the only item that is worse now than before this run started, it needs your direct action since the CLI/API cannot fix it from this environment, and it is the sole blocker for an unqualified GO.
-2. Silent mock fallback for `options`/`critic`/`chief_advisor`/`data_governance` in the AI pipeline (§3.23) — a confirmed, precisely root-caused production defect (missing type-check after JSON parsing in `backend/app/services/agents/base.py`), not intentional configuration. Not fixed in this run (AI orchestration code is out of scope, and it doesn't block the journey — it silently degrades quality). Worth prioritizing as a follow-up fix given it affects the AI-generated executive recommendation itself.
+2. ~~Silent mock fallback for `options`/`critic`/`chief_advisor`/`data_governance` in the AI pipeline~~ — **FIXED, deployed, and verified live in production.** See §8.
 3. Outcome API's `result` enum (`success`/`partial`/`failure`) is undocumented in the OpenAPI schema — a minor developer-experience gap, not urgent.
 4. "Pending administrator approval" copy on registration is misleading (real behavior is immediate access) — cosmetic/trust issue, not a functional blocker.
+
+---
+
+## 8. AI Agent Reliability Fix — Production Retest
+
+### What was fixed
+
+Two distinct, confirmed production defects in `backend/app/services/agents/base.py`, both producing the identical generic error `AttributeError: 'str' object has no attribute 'get'` and both silently triggering the mock fallback described in §3.23 — investigation for the fix revealed there were **two separate trigger points**, not one:
+
+1. **`ask_json()` didn't validate the parsed JSON was an object.** If the model returned valid JSON that wasn't a dict (a bare string, list, number, etc.), the raw value was passed straight through and crashed later. **Fix:** `ask_json()` now checks `isinstance(parsed, dict)`; if not, it retries once with an explicit corrective instruction ("Return a JSON object matching the requested schema exactly... only a single JSON object with the required keys"), accumulating token/cost usage across both attempts. If the retry also fails to produce a dict, it raises a clear, diagnostic `ValueError` (reporting the actual type received and a preview) instead of the old opaque message — which still correctly triggers the existing, explicitly-marked mock fallback path, now with real diagnostic content in `fallback_reason`.
+2. **`mk()` didn't validate `findings` list items.** Even with a valid top-level JSON object, `mk()` called `.get()` on each item of the `findings` array assuming every item was itself an object. Since every agent's schema hint shows `'findings': []` (an empty array with no example shape), the model frequently — and validly — returned `findings` as a list of plain strings. This crashed with the identical error message, entirely bypassing the `ask_json()` fix since the top-level response *was* a valid object. **This was the dominant real-world trigger** — after fixing #1 alone, a production retest still showed `evidence`, `cloud`, `options`, and `chief_advisor` failing with the exact old error text. **Fix:** non-dict `findings` items are now normalized into a `Finding` using the item itself as the label, instead of crashing.
+
+Neither fix changes the multi-agent architecture, deterministic scoring authority, or the existing mock-fallback marking convention (`metadata.analysis_source`, `warnings`, `fallback_reason` are unchanged in shape — they just now carry accurate diagnostics and, in practice, get used far less often).
+
+### Regression tests added
+
+`backend/tests/test_agent_json_handling.py` — 8 tests, all passing:
+
+| Test | Scenario | Verifies |
+|---|---|---|
+| A | Valid JSON object | Succeeds, no retry |
+| B | Valid JSON *string* | Retry triggered with corrective instruction, succeeds on 2nd attempt |
+| C | Valid JSON *list* | Retry triggered, succeeds on 2nd attempt |
+| D | 2nd response valid object | Succeeds from the real LLM path; usage/tokens accumulated across both attempts |
+| E | 2nd response still invalid | Clear `status='failed'` with a diagnostic error (reports actual type received) — **not** a fabricated success |
+| F | Normal `SpecialistAgent` (RiskAgent) flow, single valid response | Unaffected — existing behavior compatible |
+| G | Valid object, `findings` as plain strings | No crash; strings become `Finding` labels |
+| H | Valid object, `findings` mixed dicts + strings | Both forms normalized correctly in one call |
+
+Full backend suite: **79 passed** (71 pre-existing + 8 new), 0 failed. `alembic check`: no drift.
+
+### Deployment
+
+Backend redeployed to production twice — the first deploy (commit `ebdc86e`, fix #1 only) was verified live and showed the *old* error text still occurring (from trigger #2, not yet fixed, and initially masked by a stale Vercel build cache that required a forced no-cache redeploy to rule out as a variable). The second deploy (commit `d3a8d35`, both fixes) was done with `--force` (no build cache) and confirmed via a fresh `/analyze` call to show zero mock fallbacks. **Git SHA:** `d3a8d35` (pushed to `main`). **Backend deployment:** `dpl_97hJ1fctWXUwdw1JkndK3dvKLaJH`, aliased to `https://qarar-ai-backend.vercel.app`, `Ready`. **Health:** `{"status":"ok","version":"10.0.0-beta.1","ai_enabled":true,"provider":"openai","database":"postgresql","auth":"required"}`.
+
+### Live production retest — full agent table
+
+New synthetic cases were created (SABIC case 7, Aramco case 8, Shaqra case 9 — the original approved flagship cases 1/2/3 were left untouched, since they're already closed) using the same templates/criteria as the original flagship cases, then pushed through the real analyze → clarify → analyze cycle:
+
+| Agent | Case | Selected | Source | Result | Tokens | Error |
+|---|---|---|---|---|---|---|
+| evidence | SABIC-7 | ✅ | REAL_OPENAI | success | 18,687 | — |
+| risk | SABIC-7 | ✅ | REAL_OPENAI | success | 18,953 | — |
+| cloud | SABIC-7 | ✅ | REAL_OPENAI | success | 18,687 | — |
+| compliance | SABIC-7 | ✅ | REAL_OPENAI | success | 19,248 | — |
+| options | SABIC-7 | ✅ (flow) | REAL_OPENAI | success | 22,070 | — |
+| scoring | SABIC-7 | ✅ (flow) | DETERMINISTIC | success | — | — |
+| critic | SABIC-7 | ✅ (flow) | REAL_OPENAI | success | 44,053 | — |
+| chief_advisor | SABIC-7 | ✅ (flow) | REAL_OPENAI | success (deferred rec.) | 43,488 | — |
+| evidence | Aramco-8 | ✅ | REAL_OPENAI | success | 20,037 | — |
+| risk | Aramco-8 | ✅ | REAL_OPENAI | success | 20,031 | — |
+| policy | Aramco-8 | ✅ | REAL_OPENAI | success | 20,328 | — |
+| compliance | Aramco-8 | ✅ | REAL_OPENAI | success | 20,418 | — |
+| options | Aramco-8 | ✅ (flow) | REAL_OPENAI | success | 22,768 | — |
+| scoring | Aramco-8 | ✅ (flow) | DETERMINISTIC | success | — | — |
+| critic | Aramco-8 | ✅ (flow) | REAL_OPENAI | success | 43,880 | — |
+| chief_advisor | Aramco-8 | ✅ (flow) | REAL_OPENAI | success | 42,759 | — |
+| evidence | Shaqra-9 | ✅ | REAL_OPENAI | success | 18,761 | — |
+| risk | Shaqra-9 | ✅ | REAL_OPENAI | success | 18,660 | — |
+| cloud | Shaqra-9 | ✅ | REAL_OPENAI | success | 18,712 | — |
+| compliance | Shaqra-9 | ✅ | REAL_OPENAI | success | 19,548 | — |
+| options | Shaqra-9 | ✅ (flow) | REAL_OPENAI | success | 22,282 | — |
+| scoring | Shaqra-9 | ✅ (flow) | DETERMINISTIC | success | — | — |
+| critic | Shaqra-9 | ✅ (flow) | REAL_OPENAI | success | 44,292 | — |
+| chief_advisor | Shaqra-9 | ✅ (flow) | REAL_OPENAI | success | 43,644 | — |
+
+**24/24 agent invocations across all 3 tenants: `REAL_OPENAI` or `DETERMINISTIC`. Zero `MOCK_FALLBACK`. Zero `FAILED`.** (Agents not selected for a given case, e.g. `financial`/`data_governance`/`architecture` on cases where the planner didn't pick them, are `NOT_SELECTED` — not tested here since they didn't run; this is expected, case-dependent behavior, not a gap.)
+
+### Focused agent summaries
+
+- **`chief_advisor`:** ✅ Confirmed live and real on all 3 cases. Notably, on SABIC-7 it produced a genuinely reasoned **deferral** (`decision_label: "تأجيل القرار"` — "defer the decision", `recommended_option_id: null`) with real justification: the current ranking couldn't be sufficiently verified, detailed compliance/security/cost/readiness/support documentation was missing, and — notably — it explicitly recognized *"الحالة مصنفة كسيناريو اصطناعي وليست قراراً حقيقياً"* ("this case is classified as a synthetic scenario, not a real decision"). This is substantive, context-aware reasoning, not a template.
+- **`options`:** ✅ Confirmed live and real on all 3 cases. Observed behavior: the real agent restructures/re-synthesizes the options list (e.g., renaming option IDs to generic `A`/`B`/`C` and producing its own `criterion_scores`) rather than strictly preserving the original user-submitted option IDs verbatim. This is a genuine product-behavior characteristic of the live agent, not a bug introduced by this fix — flagged here as an observation for product owners, not treated as a defect.
+- **`data_governance`:** Not selected for any of the 3 retest cases (case-dependent planner selection — none of these 3 template/criteria combinations triggered it). Its mock-fallback history from §3.23 was driven by the same two root causes just fixed; not independently re-confirmed live in this pass since it wasn't selected, but the fix is agent-agnostic (applies uniformly to every `SpecialistAgent`), so there is no reason to expect it to behave differently. Recorded honestly as **NOT_SELECTED** for this retest, not claimed as re-verified.
+- **`critic`:** ✅ Real on all 3 cases (was already intermittently real before the fix; now consistently real).
+- **`cloud`:** ✅ Real when selected (SABIC-7, Shaqra-9); not selected for Aramco-8.
+- **`financial`:** Not selected for any of the 3 retest cases.
+- **`policy`:** ✅ Real when selected (Aramco-8).
+
+### Chain verification on the retest cases
+
+- **Deterministic scoring:** PASS — manual recompute of `Σ(normalized_score × weight)` matched the server's `weighted_contribution` per criterion exactly wherever a criterion had a populated score (e.g. SABIC-7 `compliance`: raw 84 × weight 0.3 = 25.2, server-reported `weighted_contribution: 25.2`, exact match).
+- **Provenance:** PASS — full field set (`raw_score`, `normalized_score`, `weighted_contribution`, `weight`, `rationale`, etc.) returned correctly for populated criteria.
+- **Recommendation:** PASS (produced) — see `chief_advisor` summary above; the AI recommendation is a real, reasoned output including a legitimate "defer" outcome, which is itself correct product behavior (the AI is not supposed to force a recommendation when evidence is thin).
+- **Persistence:** PASS — all 3 cases (title, status, options) confirmed identical after a completely fresh login (new bearer token).
+- **Approval/Action/Outcome:** Not re-run on these specific new retest cases (out of scope for this fix-verification pass — the full approval→action→outcome chain was already exhaustively proven in §3.13–§3.14 and §3.20 using the same production code paths, which this fix doesn't touch).
+
+### Live AI model (unchanged, re-confirmed)
+
+`AI_PROVIDER=openai`, `AI_MODEL=gpt-5.6-luna` — re-confirmed via `vercel env pull` (non-Sensitive vars) immediately before this retest, unchanged from §3.22. Runtime echo of the model string remains architecturally unobservable via the API (unchanged finding, not re-litigated).
+
+### Real OpenAI selected agents: 21 / 21 (100%)
+### Deterministic scoring agents: 3 / 3 (100%)
+### Mock fallback: 0
+### Failed: 0
+### Deterministic scoring: **PASS**
+### Provenance: **PASS**
+### Recommendation: **PASS**
+### Persistence: **PASS**
+
+## FINAL FUNCTIONAL VERDICT: **FUNCTIONALLY READY**
+
+(Deployment Protection is explicitly excluded from this verdict per instruction — see the CONDITIONAL GO verdict below, which remains open pending your manual dashboard action and is unaffected by this section.)
 
 ---
 
@@ -300,9 +402,11 @@ Prior run's screenshots (kept, not overwritten, per "preserve valid QA artifacts
 
 | Workspace | Users | Login | Project | Decision | Live AI | Model | Agents | Recommendation | Human Decision | PostgreSQL | Tenant Isolation | R2 | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| SABIC Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (partial, see §3.7/§3.23) | gpt-5.6-luna (configured+code-path confirmed; runtime echo NOT_EXECUTED) | 8 sel / 10 skip | azure | Executive approved, PM denied | PASS | PASS | PASS | **PASS** |
-| Aramco Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (partial) | gpt-5.6-luna (same basis) | 6 sel / 12 skip | process_automation | Executive approved, PM denied | PASS | PASS | n/a (see Sabic) | **PASS** |
-| Shaqra University Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (partial) | gpt-5.6-luna (same basis) | 6 sel / 12 skip | azure | Executive approved, PM denied | PASS | PASS | n/a (see Sabic) | **PASS** |
+| SABIC Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (100% real as of §8 fix) | gpt-5.6-luna | 8 sel / 10 skip | azure (case 1, historical) / deferred (case 7, retest) | Executive approved, PM denied | PASS | PASS | PASS | **PASS** |
+| Aramco Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (100% real as of §8 fix) | gpt-5.6-luna | 6 sel / 12 skip | process_automation (case 2, historical) | Executive approved, PM denied | PASS | PASS | n/a (see Sabic) | **PASS** |
+| Shaqra University Demo (synthetic) | 3/3 | PASS | PASS | PASS | PASS (100% real as of §8 fix) | gpt-5.6-luna | 6 sel / 12 skip | azure (case 3, historical) | Executive approved, PM denied | PASS | PASS | n/a (see Sabic) | **PASS** |
+
+*Note: "Live AI" reflects the current state after the §8 agent-reliability fix. Cases 1/2/3 (approved flagship, historical) were analyzed before the fix and retain their original mixed real/mock audit trail as accurate historical record; cases 7/8/9 (§8 retest, same tenants/templates) confirm 100% real OpenAI execution post-fix.*
 
 ## Totals (final, this run)
 
