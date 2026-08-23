@@ -1,10 +1,11 @@
 import json
 import queue
+import re
 import threading
 from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.audit import record_audit
@@ -28,6 +29,9 @@ from app.services.tools.scoring import (
     normalize_criteria, normalize_weights, sensitivity_analysis,
     score_options, compose_confidence, DECISION_TEMPLATES, SCENARIO_PRESETS
 )
+from app.models.criteria import CriteriaFrameworkVersion
+from app.services import criteria_intelligence as ci
+from app.services import option_intelligence as oi
 
 class ClarificationAnswers(BaseModel):
     answers: dict[str, str]
@@ -50,6 +54,19 @@ class ActionCreate(BaseModel):
 class ActionUpdate(BaseModel):
     title:str|None=None;description:str|None=None;owner:str|None=None;status:str|None=None
     priority:str|None=None;due_date:date|None=None;dependency_id:int|None=None;notes:str|None=None
+
+class CompileFrameworkRequest(BaseModel):
+    profile: str = 'balanced'
+    max_criteria: int = 7
+    decision_type_override: str | None = None
+
+class CustomizeFrameworkRequest(BaseModel):
+    criteria: list[dict]
+    reason: str = Field(min_length=3, max_length=500)
+    weight_profile: str = 'balanced'
+
+class DetectOptionsRequest(BaseModel):
+    use_ai: bool = True
 
 class OutcomeCreate(BaseModel):
     result:str
@@ -448,6 +465,206 @@ def get_score_provenance(case_id: int, option_id: str, criterion_key: str, db: S
             return prov
     raise HTTPException(404, f"Provenance for option '{option_id}' criterion '{criterion_key}' not found")
 
+
+
+def _framework_dict(v: CriteriaFrameworkVersion) -> dict:
+    return {'id': v.id, 'case_id': v.case_id, 'version_number': v.version_number, 'status': v.status,
+            'decision_classification': v.decision_classification, 'criteria': v.criteria,
+            'weight_profile': v.weight_profile, 'rule_version': v.rule_version, 'source': v.source,
+            'change_reason': v.change_reason, 'created_by': v.created_by, 'created_at': v.created_at,
+            'validation': ci.validate_framework(v.criteria)}
+
+
+@router.post('/{case_id}/classify')
+def classify_case_decision(case_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
+    """Rule-based decision classification (§10) — deterministic, never a free-form LLM guess."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    return ci.classify_decision(x.title, x.description)
+
+
+@router.get('/meta/decision-types')
+def list_decision_types(principal: Principal = Depends(require_principal)):
+    """§10 — lets the UI offer a manual correction list for the classified decision type."""
+    return [{'key': k, 'name_ar': v['name_ar'], 'name_en': v['name_en']} for k, v in ci.DECISION_TYPES.items()]
+
+
+@router.get('/{case_id}/criteria/versions')
+def list_framework_versions(case_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
+    if not _case_for_tenant(db, case_id, principal.tenant_id):
+        raise HTTPException(404, 'Case not found')
+    q = select(CriteriaFrameworkVersion).where(CriteriaFrameworkVersion.case_id == case_id,
+                                                CriteriaFrameworkVersion.tenant_id == principal.tenant_id
+                                                ).order_by(CriteriaFrameworkVersion.version_number.desc())
+    return [_framework_dict(v) for v in db.scalars(q).all()]
+
+
+@router.post('/{case_id}/criteria/compile', status_code=201)
+def compile_criteria_framework(case_id: int, payload: CompileFrameworkRequest, db: Session = Depends(get_db),
+                                principal: Principal = Depends(require_roles('project_manager', 'developer'))):
+    """§8-9 — governed Criteria Compiler. No LLM call in this path: classification and
+    catalog selection are rule-based; only the deterministic priority->weight rules
+    (§14, versioned) turn tiers into percentages."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    classification = ci.classify_decision(x.title, x.description)
+    if payload.decision_type_override and payload.decision_type_override in ci.DECISION_TYPES:
+        override_meta = ci.DECISION_TYPES[payload.decision_type_override]
+        classification = {
+            **classification,
+            'decision_type': payload.decision_type_override,
+            'decision_type_label_ar': override_meta['name_ar'],
+            'decision_type_label_en': override_meta['name_en'],
+            'type_confidence': 'user_corrected',
+        }
+    compiled = ci.compile_framework(classification, max_criteria=payload.max_criteria)
+    weighted = ci.priorities_to_weights(compiled, profile=payload.profile)
+    next_version = (db.scalar(select(CriteriaFrameworkVersion.version_number).where(
+        CriteriaFrameworkVersion.case_id == case_id, CriteriaFrameworkVersion.tenant_id == principal.tenant_id
+    ).order_by(CriteriaFrameworkVersion.version_number.desc())) or 0) + 1
+    version = CriteriaFrameworkVersion(
+        tenant_id=principal.tenant_id, case_id=case_id, version_number=next_version, status='draft',
+        decision_classification=classification, criteria=weighted, weight_profile=payload.profile,
+        rule_version=ci.RULE_VERSION, source='compiled', created_by=principal.subject,
+    )
+    db.add(version); db.commit(); db.refresh(version)
+    record_audit(principal.tenant_id, principal.subject, 'criteria_framework_compiled', auth_type=principal.auth_type,
+                 resource_type='criteria_framework_version', resource_id=version.id,
+                 metadata={'case_id': case_id, 'decision_type': classification['decision_type'], 'criteria_count': len(weighted)})
+    return _framework_dict(version)
+
+
+@router.post('/{case_id}/criteria/customize', status_code=201)
+def customize_criteria_framework(case_id: int, payload: CustomizeFrameworkRequest, db: Session = Depends(get_db),
+                                  principal: Principal = Depends(require_roles('project_manager', 'developer', 'executive'))):
+    """§18 — customization always creates a NEW immutable version; never mutates history.
+    §19 — a REQUIRED_LOCKED (regulatory-sourced) criterion cannot be removed by a normal
+    project_manager; only executive/developer may do so, and only with a reason (captured)."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    prior = db.scalar(select(CriteriaFrameworkVersion).where(
+        CriteriaFrameworkVersion.case_id == case_id, CriteriaFrameworkVersion.tenant_id == principal.tenant_id,
+        CriteriaFrameworkVersion.status == 'active'
+    ))
+    if prior and 'executive' not in principal.roles and 'developer' not in principal.roles:
+        prior_locked = {c['key'] for c in prior.criteria if c.get('authority') == 'REQUIRED_LOCKED'}
+        new_keys = {c.get('key') for c in payload.criteria}
+        removed_locked = prior_locked - new_keys
+        if removed_locked:
+            raise HTTPException(403, f"Removing locked regulatory criteria requires executive or developer authority: {sorted(removed_locked)}")
+    weighted = ci.priorities_to_weights(payload.criteria, profile=payload.weight_profile)
+    issues = ci.validate_framework(weighted)
+    if any(i['level'] == 'error' for i in issues):
+        raise HTTPException(422, {'message': 'Framework failed validity checks', 'issues': issues})
+    next_version = (db.scalar(select(CriteriaFrameworkVersion.version_number).where(
+        CriteriaFrameworkVersion.case_id == case_id, CriteriaFrameworkVersion.tenant_id == principal.tenant_id
+    ).order_by(CriteriaFrameworkVersion.version_number.desc())) or 0) + 1
+    version = CriteriaFrameworkVersion(
+        tenant_id=principal.tenant_id, case_id=case_id, version_number=next_version, status='active',
+        decision_classification=(prior.decision_classification if prior else None), criteria=weighted,
+        weight_profile=payload.weight_profile, rule_version=ci.RULE_VERSION, source='customized',
+        change_reason=payload.reason, created_by=principal.subject,
+    )
+    if prior:
+        prior.status = 'superseded'
+    db.add(version); db.commit(); db.refresh(version)
+    x.scoring_criteria = ci.to_scoring_criteria(weighted)
+    x.criteria_framework_version_id = version.id
+    db.commit()
+    record_audit(principal.tenant_id, principal.subject, 'criteria_framework_customized', auth_type=principal.auth_type,
+                 resource_type='criteria_framework_version', resource_id=version.id,
+                 metadata={'case_id': case_id, 'reason': payload.reason, 'criteria_count': len(weighted)})
+    return _framework_dict(version)
+
+
+@router.post('/{case_id}/criteria/versions/{version_id}/accept')
+def accept_criteria_framework(case_id: int, version_id: int, db: Session = Depends(get_db),
+                               principal: Principal = Depends(require_roles('project_manager', 'developer'))):
+    """§11 — one-click 'اعتماد الإطار المقترح'. Locks the compiled framework onto the case's
+    scoring_criteria (existing, unmodified scoring engine) and marks the version active."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    version = db.scalar(select(CriteriaFrameworkVersion).where(
+        CriteriaFrameworkVersion.id == version_id, CriteriaFrameworkVersion.case_id == case_id,
+        CriteriaFrameworkVersion.tenant_id == principal.tenant_id))
+    if not version:
+        raise HTTPException(404, 'Framework version not found')
+    issues = ci.validate_framework(version.criteria)
+    if any(i['level'] == 'error' for i in issues):
+        raise HTTPException(422, {'message': 'Framework failed validity checks', 'issues': issues})
+    prior_active = db.scalar(select(CriteriaFrameworkVersion).where(
+        CriteriaFrameworkVersion.case_id == case_id, CriteriaFrameworkVersion.tenant_id == principal.tenant_id,
+        CriteriaFrameworkVersion.status == 'active'))
+    if prior_active and prior_active.id != version.id:
+        prior_active.status = 'superseded'
+    version.status = 'active'
+    x.scoring_criteria = ci.to_scoring_criteria(version.criteria)
+    x.criteria_framework_version_id = version.id
+    db.commit(); db.refresh(version)
+    record_audit(principal.tenant_id, principal.subject, 'criteria_framework_accepted', auth_type=principal.auth_type,
+                 resource_type='criteria_framework_version', resource_id=version.id, metadata={'case_id': case_id})
+    return _framework_dict(version)
+
+
+@router.get('/{case_id}/evidence-plan')
+def evidence_plan(case_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
+    """§33 — derives required evidence from the active framework's criteria and reports
+    coverage (Sufficient/Thin/Missing) against evidence actually linked to this case/project."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    sources = list(db.scalars(select(KnowledgeSource).where(
+        KnowledgeSource.tenant_id == principal.tenant_id, KnowledgeSource.deleted_at.is_(None),
+        (KnowledgeSource.case_id == case_id) | (KnowledgeSource.project_id == x.project_id) if x.project_id else (KnowledgeSource.case_id == case_id)
+    )).all())
+    plan = []
+    for c in (x.scoring_criteria or []):
+        req_text = (c.get('evidence_requirement') or '').lower()
+        req_terms = set(re.findall(r'[a-zA-Z؀-ۿ]{3,}', req_text))
+        matches = 0
+        for s in sources:
+            title_terms = set(re.findall(r'[a-zA-Z؀-ۿ]{3,}', (s.title or '').lower()))
+            if req_terms & title_terms:
+                matches += 1
+        coverage = 'sufficient' if matches >= 2 else ('thin' if matches == 1 else 'missing')
+        plan.append({
+            'criterion_key': c.get('key'), 'criterion_name': c.get('name'),
+            'evidence_requirement': c.get('evidence_requirement'), 'is_gate': c.get('is_gate', False),
+            'matched_sources': matches, 'coverage': coverage,
+        })
+    return {'case_id': case_id, 'plan': plan, 'total_sources_considered': len(sources)}
+
+
+@router.post('/{case_id}/options/detect')
+def detect_options(case_id: int, payload: DetectOptionsRequest, db: Session = Depends(get_db),
+                    principal: Principal = Depends(require_roles('project_manager', 'developer'))):
+    """§21-24 Option Intelligence — never fabricates a real vendor: CONCRETE options are
+    grounded in actual uploaded evidence (filenames/content), AI_SUGGESTED_HYPOTHETICAL
+    options are clearly labeled and require user confirmation before use."""
+    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    if not x:
+        raise HTTPException(404, 'Case not found')
+    sources = list(db.scalars(select(KnowledgeSource).where(
+        KnowledgeSource.tenant_id == principal.tenant_id, KnowledgeSource.deleted_at.is_(None),
+        (KnowledgeSource.case_id == case_id) | (KnowledgeSource.project_id == x.project_id) if x.project_id else (KnowledgeSource.case_id == case_id)
+    )).all())
+    detected = oi.detect_concrete_options(db, principal.tenant_id, sources)
+    existing_labels = [d['label'] for d in detected]
+    strategic = oi.strategic_options_for_ontology(existing_labels)
+    hypothetical = []
+    if payload.use_ai:
+        try:
+            hypothetical = oi.suggest_hypothetical_options(x.title, x.description, existing_labels + [s['label'] for s in strategic])
+        except Exception:
+            hypothetical = []
+    record_audit(principal.tenant_id, principal.subject, 'options_detected', auth_type=principal.auth_type,
+                 resource_type='case', resource_id=case_id,
+                 metadata={'concrete_count': len(detected), 'strategic_count': len(strategic), 'hypothetical_count': len(hypothetical)})
+    return {'concrete_options': detected, 'strategic_options': strategic, 'hypothetical_options': hypothetical}
 
 
 @router.post('/{case_id}/approve', response_model=CaseResponse)

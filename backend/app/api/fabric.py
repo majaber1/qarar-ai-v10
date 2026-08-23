@@ -42,7 +42,11 @@ class EvidenceUpdate(BaseModel):
     title:str|None=Field(default=None,min_length=2,max_length=500)
     source_ref:str|None=Field(default=None,max_length=1500)
     source_owner:str|None=Field(default=None,max_length=200)
+    source_type:str|None=None
     trust_level:str|None=None
+    project_id:int|None=None
+    case_id:int|None=None
+    reason:str|None=Field(default=None,max_length=500)
     reviewed:bool=False
 
 @router.post('/upload')
@@ -114,13 +118,41 @@ def download_source(source_id:int,db:Session=Depends(get_db),principal:Principal
 def update_source(source_id:int,req:EvidenceUpdate,db:Session=Depends(get_db),principal:Principal=Depends(require_principal)):
     source=db.scalar(select(KnowledgeSource).where(KnowledgeSource.id==source_id,KnowledgeSource.tenant_id==principal.tenant_id,KnowledgeSource.deleted_at.is_(None)))
     if not source:raise HTTPException(404,'Evidence not found')
-    values=req.model_dump(exclude_unset=True);reviewed=values.pop('reviewed',False)
+    values=req.model_dump(exclude_unset=True)
+    reviewed=values.pop('reviewed',False);reason=values.pop('reason',None)
     if values.get('trust_level') not in {None,'B','C','D'}:raise HTTPException(422,'Trust level must be B, C, or D')
+    if 'project_id' in values and values['project_id'] is not None:
+        if not db.scalar(select(Project).where(Project.id==values['project_id'],Project.tenant_id==principal.tenant_id)):
+            raise HTTPException(404,'Project not found')
+    if 'case_id' in values and values['case_id'] is not None:
+        if not db.scalar(select(DecisionCase).where(DecisionCase.id==values['case_id'],DecisionCase.tenant_id==principal.tenant_id)):
+            raise HTTPException(404,'Case not found')
+    old_values={key:getattr(source,key) for key in values}
+    changed={key:value for key,value in values.items() if old_values[key]!=value}
     for key,value in values.items():setattr(source,key,value)
     if reviewed:source.reviewed_at=datetime.now(timezone.utc)
     db.commit();db.refresh(source)
-    record_audit(principal.tenant_id,principal.subject,'evidence_updated',auth_type=principal.auth_type,resource_type='knowledge_source',resource_id=source.id,metadata={'fields':sorted(values),'reviewed':reviewed})
-    return {'id':source.id,'title':source.title,'version':source.version,'trust_level':source.trust_level,'reviewed_at':source.reviewed_at}
+    if changed:
+        record_audit(principal.tenant_id,principal.subject,'evidence_updated',auth_type=principal.auth_type,resource_type='knowledge_source',resource_id=source.id,
+                     metadata={'old_values':{k:old_values[k] for k in changed},'new_values':changed,'reason':reason,'reviewed':reviewed})
+    return {'id':source.id,'title':source.title,'version':source.version,'trust_level':source.trust_level,'source_type':source.source_type,
+            'project_id':source.project_id,'case_id':source.case_id,'reviewed_at':source.reviewed_at}
+
+@router.get('/sources/{source_id}/history')
+def source_history(source_id:int,db:Session=Depends(get_db),principal:Principal=Depends(require_principal)):
+    """§C — full audit history (old/new value, actor, reason, timestamp) for an evidence
+    source's trust/association edits, so changing trust level never requires delete/reupload."""
+    source=db.scalar(select(KnowledgeSource).where(KnowledgeSource.id==source_id,KnowledgeSource.tenant_id==principal.tenant_id))
+    if not source:raise HTTPException(404,'Evidence not found')
+    from app.models.platform import AuditEvent
+    rows=db.scalars(select(AuditEvent).where(
+        AuditEvent.tenant_id==principal.tenant_id,AuditEvent.resource_type=='knowledge_source',AuditEvent.resource_id==str(source_id)
+    ).order_by(AuditEvent.created_at.desc())).all()
+    out=[]
+    for r in rows:
+        meta=json.loads(r.metadata_json) if r.metadata_json else {}
+        out.append({'event_type':r.event_type,'actor':r.actor,'created_at':r.created_at,**meta})
+    return out
 
 @router.delete('/sources/{source_id}')
 def delete_source(source_id:int,db:Session=Depends(get_db),principal:Principal=Depends(require_principal)):

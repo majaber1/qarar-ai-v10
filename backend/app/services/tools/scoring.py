@@ -286,6 +286,16 @@ def _build_provenance_entry(
     prov = (option_provenance or {}).get(criterion['key']) or {}
     key = criterion['key']
     name = criterion['name']
+
+    # Evidence state: what we actually know about this cell, distinct from the numeric
+    # score. A missing score is UNKNOWN, never silently treated as zero. Callers may
+    # override via option['criterion_states'][key] to mark PARTIAL/NOT_APPLICABLE/DISPUTED.
+    explicit_states = (option.get('criterion_states') if isinstance(option, dict) else None) or {}
+    explicit_state = explicit_states.get(key)
+    if explicit_state in {'SCORED', 'PARTIAL', 'UNKNOWN', 'NOT_APPLICABLE', 'DISPUTED'}:
+        evidence_state = explicit_state
+    else:
+        evidence_state = 'SCORED' if raw_score is not None else 'UNKNOWN'
     
     rationale = prov.get('rationale')
     if not rationale:
@@ -318,23 +328,34 @@ def _build_provenance_entry(
         override_history.append(override_entry)
 
     is_gate = bool(criterion.get('is_gate'))
-    gate_passed = True
+    # gate_status is the authoritative tri-state: 'pass' | 'fail' | 'indeterminate' |
+    # 'not_applicable'. Missing evidence on a mandatory gate is INDETERMINATE, never an
+    # automatic fail — a gate can only genuinely FAIL when there is a real score to compare
+    # against a threshold. gate_passed is kept (True/False) for backward compatibility with
+    # existing consumers; it is False for both 'fail' and 'indeterminate' so nothing treats
+    # an unproven gate as silently passing, but disqualification logic below only acts on
+    # a real 'fail'.
+    gate_status = 'not_applicable' if not is_gate else 'pass'
     gate_failure_reason = None
-    
-    if is_gate and raw_score is not None:
-        if criterion.get('direction') == 'higher_better':
+
+    if is_gate:
+        if evidence_state == 'NOT_APPLICABLE':
+            gate_status = 'not_applicable'
+        elif evidence_state != 'SCORED' or raw_score is None:
+            gate_status = 'indeterminate'
+            gate_failure_reason = "لم يتم إثبات هذا المعيار الإلزامي بعد بدليل كافٍ — الحالة غير محسومة، وليست رسوبًا تلقائيًا."
+        elif criterion.get('direction') == 'higher_better':
             threshold = criterion.get('gate_min') if criterion.get('gate_min') is not None else (criterion['scale_min'] + (criterion['scale_max'] - criterion['scale_min']) * 0.7)
             if raw_score < threshold:
-                gate_passed = False
+                gate_status = 'fail'
                 gate_failure_reason = f"الدرجة {raw_score} أدنى من عتبة البوابة الإلزامية ({threshold})"
         else:
             threshold = criterion.get('gate_max') if criterion.get('gate_max') is not None else (criterion['scale_min'] + (criterion['scale_max'] - criterion['scale_min']) * 0.3)
             if raw_score > threshold:
-                gate_passed = False
+                gate_status = 'fail'
                 gate_failure_reason = f"الدرجة {raw_score} تتجاوز السقف الإلزامي للبوابة ({threshold})"
-    elif is_gate and raw_score is None:
-        gate_passed = False
-        gate_failure_reason = "لم يتم تقديم درجة للمعيار الإلزامي"
+
+    gate_passed = gate_status in ('pass', 'not_applicable')
 
     return {
         'criterion_key': key,
@@ -355,6 +376,7 @@ def _build_provenance_entry(
         'confidence': confidence,
         'assumptions': assumptions,
         'missing_evidence': missing_evidence,
+        'evidence_state': evidence_state,
         'assessment_method': 'deterministic-provenance-v9',
         'assessment_source': assessment_source,
         'original_assessment': original_assessment,
@@ -365,6 +387,7 @@ def _build_provenance_entry(
         'timestamp': timestamp,
         'is_gate': is_gate,
         'gate_passed': gate_passed,
+        'gate_status': gate_status,
         'gate_failure_reason': gate_failure_reason,
     }
 
@@ -401,6 +424,7 @@ def score_options(
         provenance_dict: dict[str, Any] = {}
         missing_required: list[str] = []
         gate_failures: list[dict[str, Any]] = []
+        gate_indeterminate: list[dict[str, Any]] = []
         numerator = denominator = 0.0
 
         for criterion in configured:
@@ -422,11 +446,18 @@ def score_options(
             )
             provenance_dict[ckey] = cell_provenance
 
-            if cell_provenance.get('is_gate') and not cell_provenance.get('gate_passed'):
+            gate_status = cell_provenance.get('gate_status', 'not_applicable')
+            if gate_status == 'fail':
                 gate_failures.append({
                     'criterion_key': ckey,
                     'criterion_name': criterion['name'],
                     'raw_score': raw_val,
+                    'reason': cell_provenance.get('gate_failure_reason'),
+                })
+            elif gate_status == 'indeterminate':
+                gate_indeterminate.append({
+                    'criterion_key': ckey,
+                    'criterion_name': criterion['name'],
                     'reason': cell_provenance.get('gate_failure_reason'),
                 })
 
@@ -437,12 +468,18 @@ def score_options(
                 'weighted_contribution': weighted_contrib,
                 'provenance': cell_provenance,
                 'gate_passed': cell_provenance.get('gate_passed', True),
+                'gate_status': gate_status,
                 'gate_failure_reason': cell_provenance.get('gate_failure_reason'),
             })
 
         score_valid = (not missing_required) and (denominator > 0)
         weighted_score = round(numerator / denominator, 2) if score_valid else None
+        # A hard disqualification requires a real, proven gate FAIL — never a merely
+        # unproven (indeterminate) gate. Indeterminate gates instead make the option
+        # 'conditional': it can still be shown and ranked, but the recommendation must be
+        # framed as conditional on the missing evidence, not a clean pass.
         is_disqualified = len(gate_failures) > 0
+        has_indeterminate_gates = len(gate_indeterminate) > 0
         disqualification_reason = (
             f"لم يجتز البوابة الإلزامية: {gate_failures[0]['criterion_name']} ({gate_failures[0]['reason']})"
             if is_disqualified else None
@@ -460,7 +497,13 @@ def score_options(
             'is_disqualified': is_disqualified,
             'disqualification_reason': disqualification_reason,
             'gate_failures': gate_failures,
-            'status': 'disqualified' if is_disqualified else ('valid' if score_valid else 'incomplete'),
+            'gate_indeterminate': gate_indeterminate,
+            'has_indeterminate_gates': has_indeterminate_gates,
+            'status': (
+                'disqualified' if is_disqualified else
+                ('conditional' if has_indeterminate_gates and score_valid else
+                 ('valid' if score_valid else 'incomplete'))
+            ),
             'calculation_metadata': {
                 'method': 'weighted-normalized-v9-provenance',
                 'normalized_weight_total': round(denominator, 6),
@@ -468,6 +511,7 @@ def score_options(
                 'tie_threshold': tie_threshold,
                 'gates_evaluated': sum(bool(c.get('is_gate')) for c in configured),
                 'gates_passed': len(gate_failures) == 0,
+                'gates_indeterminate': len(gate_indeterminate),
             },
         }
         output.append(item)

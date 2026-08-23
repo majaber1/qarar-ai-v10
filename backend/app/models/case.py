@@ -33,6 +33,7 @@ class DecisionCase(Base):
     options:Mapped[list[dict[str,Any]]|None]=mapped_column(JSON,nullable=True)
     score_provenance:Mapped[dict[str,Any]|None]=mapped_column(JSON,nullable=True)
     override_history:Mapped[list[dict[str,Any]]|None]=mapped_column(JSON,nullable=True)
+    criteria_framework_version_id:Mapped[int|None]=mapped_column(Integer,nullable=True)
     created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda: datetime.now(timezone.utc))
     updated_at:Mapped[datetime]=mapped_column(DateTime,default=lambda: datetime.now(timezone.utc),onupdate=lambda: datetime.now(timezone.utc))
 
