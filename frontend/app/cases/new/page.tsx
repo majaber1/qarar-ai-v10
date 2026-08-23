@@ -1,10 +1,10 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import DecisionJourney from '@/components/DecisionJourney';
-import CriteriaBuilder, { DEFAULT_CRITERIA_PRESET } from '@/components/CriteriaBuilder';
+import CriteriaBuilder from '@/components/CriteriaBuilder';
 import OptionsEditor from '@/components/OptionsEditor';
 import TemplateSelector from '@/components/TemplateSelector';
 import { useLang } from '@/components/LanguageProvider';
@@ -16,27 +16,39 @@ const types = [
   ['inquiry', '؟', 'استفسار تنفيذي', 'Executive inquiry'],
 ];
 
-export default function NewCase() {
+export default function NewCasePage() {
+  return (
+    <Suspense fallback={<main className="container">جارٍ التحميل... / Loading...</main>}>
+      <NewCase />
+    </Suspense>
+  );
+}
+
+function NewCase() {
   const router = useRouter();
-  const { lang, t } = useLang();
+  const searchParams = useSearchParams();
+  const { lang, t, urgency: urgencyLabel } = useLang();
   const [type, setType] = useState('problem');
   const [projects, setProjects] = useState<QProject[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showTemplates, setShowTemplates] = useState(false);
+
+  const lockedProjectId = searchParams.get('project') || '';
 
   // Form Fields
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [urgency, setUrgency] = useState('medium');
-  const [projectId, setProjectId] = useState<string>('');
+  const [projectId, setProjectId] = useState<string>(lockedProjectId);
 
-  // V9 Advanced Criteria & Options
-  const [criteria, setCriteria] = useState<ScoringCriterion[]>(DEFAULT_CRITERIA_PRESET);
-  const [options, setOptions] = useState<DecisionOption[]>([
-    { id: 'A', title: 'الاستمرار بضوابط وتحقق', description: 'الاستمرار في المسار الحالي مع وضع بوابات تحقق دورية.', benefits: ['الاستمرارية وتفادي التوقف'], risks: ['نقص الأدلة التفصيلية'], conditions: ['تحديد المالك المسؤول'], criterion_scores: {} },
-    { id: 'B', title: 'مراجعة قصيرة قبل الالتزام', description: 'استكمال الأدلة الحرجة ومراجعة العروض ثم اعتماد القرار.', benefits: ['جودة قرار أعلى ومخاطر أقل'], risks: ['تأخير محدود في الجدول'], conditions: ['جمع أدلة التحقق'], criterion_scores: {} },
-    { id: 'C', title: 'إعادة تصميم المسار بالكامل', description: 'إعادة تصميم النطاق والحلول المتأثرة بشكل جذري.', benefits: ['حل جذري مستدام'], risks: ['تكلفة إضافية ووقت أطول'], conditions: ['تأكيد الجدوى الاقتصادية'], criterion_scores: {} },
-  ]);
+  // Criteria & options are intentionally empty by default — Qarar compiles a governed
+  // criteria framework and detects/suggests alternatives AFTER the case exists (Criteria
+  // Intelligence / Option Intelligence). Manual entry here is an optional advanced path,
+  // not the normal flow; DEFAULT_CRITERIA_PRESET is no longer used as a silent default.
+  const [criteria, setCriteria] = useState<ScoringCriterion[]>([]);
+  const [options, setOptions] = useState<DecisionOption[]>([]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
     api.projects().then(setProjects).catch(() => {});
@@ -74,8 +86,8 @@ export default function NewCase() {
         urgency,
         category: type,
         language: lang,
-        scoring_criteria: criteria,
-        options: options.map(o => ({
+        scoring_criteria: criteria.length ? criteria : undefined,
+        options: options.length ? options.map(o => ({
           id: o.id,
           title: o.title,
           description: o.description || '',
@@ -83,7 +95,7 @@ export default function NewCase() {
           risks: o.risks || [],
           conditions: o.conditions || [],
           criterion_scores: o.criterion_scores || {},
-        })),
+        })) : undefined,
       });
       router.push(`/project/${decision.id}`);
     } catch (err: any) {
@@ -95,7 +107,7 @@ export default function NewCase() {
   return (
     <main className="createFlow container space-y-6">
       <div className="breadcrumb">
-        <Link href="/project">{t('مساحة المشغّل', 'Operator workspace')}</Link>
+        <Link href={lockedProjectId ? `/projects/${lockedProjectId}` : '/project'}>{lockedProjectId ? t('مساحة المشروع', 'Project workspace') : t('مساحة المشغّل', 'Operator workspace')}</Link>
         <span>/</span>
         {t('حالة قرار جديدة', 'New decision case')}
       </div>
@@ -109,9 +121,18 @@ export default function NewCase() {
         <DecisionJourney compact />
       </header>
 
-      {/* Decision Template Quick-Start Picker */}
+      {/* Decision Template Quick-Start Picker — optional, collapsed by default */}
       <section className="card p-4 bg-slate-900/60 border border-white/10 rounded-2xl shadow-xl">
-        <TemplateSelector onSelect={handleApplyTemplate} />
+        <label className="flex items-center gap-2.5 cursor-pointer">
+          <input type="checkbox" checked={showTemplates} onChange={e => setShowTemplates(e.target.checked)} className="w-4 h-4" />
+          <span className="text-sm font-bold text-white">{t('هل ترغب بالبدء من قالب جاهز؟', 'Would you like to start from a template?')}</span>
+        </label>
+        {!showTemplates && (
+          <p className="text-xs text-white/50 mt-2">
+            {t('اختياري — يمكنك تخطي هذه الخطوة وترك قرار يبني إطار المعايير من سياق القرار مباشرة.', 'Optional — skip this and let Qarar build the framework from the decision context.')}
+          </p>
+        )}
+        {showTemplates && <div className="mt-4"><TemplateSelector onSelect={handleApplyTemplate} /></div>}
       </section>
 
       <div className="createLayout grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -135,12 +156,19 @@ export default function NewCase() {
           {/* Project Association */}
           <div className="field">
             <label>{t('المشروع التابع', 'Project')}</label>
-            <select value={projectId} onChange={e => setProjectId(e.target.value)}>
-              <option value="">{t('حالة مستقلة بدون مشروع', 'Standalone case')}</option>
-              {projects.map(project => (
-                <option value={project.id} key={project.id}>{project.name}</option>
-              ))}
-            </select>
+            {lockedProjectId ? (
+              <div className="lockedProjectBadge" style={{padding:'.6rem .8rem',borderRadius:10,background:'#eef6f2',border:'1px solid #cfe6da',fontWeight:700,fontSize:13}}>
+                {projects.find(p => String(p.id) === lockedProjectId)?.name || `#${lockedProjectId}`}
+                <span style={{marginInlineStart:8,fontWeight:400,color:'var(--muted)'}}>{t('(مُحدد تلقائيًا من المشروع)', '(auto-selected from the project)')}</span>
+              </div>
+            ) : (
+              <select value={projectId} onChange={e => setProjectId(e.target.value)}>
+                <option value="">{t('حالة مستقلة بدون مشروع', 'Standalone case')}</option>
+                {projects.map(project => (
+                  <option value={project.id} key={project.id}>{project.name}</option>
+                ))}
+              </select>
+            )}
             {!projects.length && (
               <small className="mt-1 block text-amber-400">
                 <Link href="/projects/new">{t('أنشئ مشروعًا أولًا', 'Create a project first')} ←</Link>
@@ -175,27 +203,41 @@ export default function NewCase() {
           <div className="field">
             <label>{t('درجة الاستعجال والأهمية', 'Urgency')}</label>
             <select value={urgency} onChange={e => setUrgency(e.target.value)}>
-              <option value="low">{t('عادية', 'Normal')}</option>
-              <option value="medium">{t('مهمة', 'Important')}</option>
-              <option value="high">{t('عاجلة', 'Urgent')}</option>
-              <option value="critical">{t('حرجة جداً', 'Critical')}</option>
+              <option value="low">{urgencyLabel('low')}</option>
+              <option value="medium">{urgencyLabel('medium')}</option>
+              <option value="high">{urgencyLabel('high')}</option>
+              <option value="critical">{urgencyLabel('critical')}</option>
             </select>
           </div>
 
-          {/* Interactive Criteria Builder */}
-          <div className="card p-4 bg-black/30 border border-white/10 rounded-xl space-y-3">
-            <CriteriaBuilder criteria={criteria} onChange={setCriteria} />
-          </div>
-
-          {/* Interactive Options Editor */}
-          <div className="card p-4 bg-black/30 border border-white/10 rounded-xl space-y-3">
-            <OptionsEditor options={options} criteria={criteria} onChange={setOptions} />
-          </div>
+          {/* Criteria & Options — normally compiled/detected AFTER case creation by
+              Criteria Intelligence / Option Intelligence. Manual entry is optional. */}
+          <section className="card p-4 bg-slate-900/60 border border-white/10 rounded-2xl shadow-xl">
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input type="checkbox" checked={showAdvanced} onChange={e => setShowAdvanced(e.target.checked)} className="w-4 h-4" />
+              <span className="text-sm font-bold text-white">{t('هل ترغب بتحديد المعايير والبدائل يدويًا الآن؟', 'Define criteria & alternatives manually now?')}</span>
+            </label>
+            {!showAdvanced && (
+              <p className="text-xs text-white/50 mt-2">
+                {t('اختياري — بعد الإنشاء سيقترح قرار إطار معايير محكوم وبدائل مكتشفة من الأدلة تلقائيًا، ويمكنك اعتمادها أو تخصيصها.', 'Optional — after creation Qarar will recommend a governed criteria framework and evidence-detected alternatives you can accept or customize.')}
+              </p>
+            )}
+            {showAdvanced && (
+              <div className="mt-4 space-y-4">
+                <div className="p-4 bg-black/30 border border-white/10 rounded-xl space-y-3">
+                  <CriteriaBuilder criteria={criteria} onChange={setCriteria} />
+                </div>
+                <div className="p-4 bg-black/30 border border-white/10 rounded-xl space-y-3">
+                  <OptionsEditor options={options} criteria={criteria} onChange={setOptions} />
+                </div>
+              </div>
+            )}
+          </section>
 
           {error && <div className="errorBox p-3 rounded-lg bg-red-950/40 border border-red-500/40 text-red-200 text-xs font-semibold">{error}</div>}
 
           <div className="formActions flex items-center justify-between border-t border-white/10 pt-4">
-            <Link className="btn secondary" href="/project">
+            <Link className="btn secondary" href={lockedProjectId ? `/projects/${lockedProjectId}` : '/project'}>
               {t('إلغاء', 'Cancel')}
             </Link>
             <button className="btn primary" disabled={busy}>

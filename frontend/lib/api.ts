@@ -139,6 +139,58 @@ export type QCase = {
 
 export type QProject={id:number;name:string;objective:string;owner:string;status:string;created_at:string;updated_at:string};
 
+export type DecisionClassification = {
+  decision_type: string;
+  decision_type_label_ar: string;
+  decision_type_label_en: string;
+  type_confidence: 'high' | 'medium' | 'low';
+  industry?: string | null;
+  jurisdiction?: string | null;
+  personal_data_detected: boolean;
+  matched_alternatives: string[];
+};
+
+export type FrameworkCriterion = {
+  key: string; name: string; name_en?: string; description?: string; description_en?: string;
+  category: string; direction: 'higher_better' | 'lower_better';
+  scale_min: number; scale_max: number;
+  evidence_requirement?: string; evidence_requirement_en?: string;
+  origin: 'QARAR_BASELINE' | 'POLICY_BINDING' | string;
+  authority: 'ADVISORY' | 'REQUIRED_LOCKED' | string;
+  source: string; regulatory_tags: string[];
+  reason: string; reason_en?: string;
+  recommended_priority: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  is_gate: boolean; gate_min?: number | null; gate_max?: number | null;
+  confidence: number;
+  recommended_weight?: number; final_weight?: number; weight?: number;
+  weight_profile?: string; rule_version?: string;
+};
+
+export type ValidationIssue = {
+  level: 'error' | 'warning'; code: string; message_ar: string; message_en: string;
+  criteria?: string[]; options?: string[];
+};
+
+export type CriteriaFrameworkVersion = {
+  id: number; case_id: number; version_number: number; status: 'draft' | 'active' | 'superseded';
+  decision_classification: DecisionClassification | null;
+  criteria: FrameworkCriterion[];
+  weight_profile: string; rule_version: string; source: 'compiled' | 'customized';
+  change_reason?: string | null; created_by: string; created_at: string;
+  validation: ValidationIssue[];
+};
+
+export type EvidencePlanItem = {
+  criterion_key: string; criterion_name: string; evidence_requirement?: string;
+  is_gate: boolean; matched_sources: number; coverage: 'sufficient' | 'thin' | 'missing';
+};
+
+export type DetectedOption = {
+  id: string; label: string; label_ar?: string; description?: string; description_ar?: string;
+  type: 'CONCRETE_OPTION' | 'STRATEGIC_OPTION' | 'AI_SUGGESTED_HYPOTHETICAL';
+  detection_method: string; source_ids?: number[]; source_files?: string[]; confirmed: boolean;
+};
+
 export type MCPServer = {
   id:number; name:string; url:string; enabled:boolean; health_status?:string;
   last_health_check?:string; tool_allowlist?:string[];
@@ -194,6 +246,18 @@ export const api = {
   scenarioPresets:():Promise<ScenarioPreset[]>=>req('/cases/scenarios/presets'),
   overrideScore:(caseId:string,payload:{option_id:string;criterion_key:string;new_score:number;reason:string}):Promise<QCase>=>req(`/cases/${caseId}/override`,{method:'POST',body:JSON.stringify(payload)}),
   provenance:(caseId:string,optionId:string,criterionKey:string):Promise<ScoreProvenance>=>req(`/cases/${caseId}/provenance/${optionId}/${criterionKey}`),
+  // Criteria Intelligence
+  classifyCase:(id:string):Promise<DecisionClassification>=>req(`/cases/${id}/classify`,{method:'POST'}),
+  decisionTypes:():Promise<{key:string;name_ar:string;name_en:string}[]>=>req('/cases/meta/decision-types'),
+  listFrameworkVersions:(id:string):Promise<CriteriaFrameworkVersion[]>=>req(`/cases/${id}/criteria/versions`),
+  compileFramework:(id:string,x:{profile?:string;max_criteria?:number;decision_type_override?:string}={}):Promise<CriteriaFrameworkVersion>=>req(`/cases/${id}/criteria/compile`,{method:'POST',body:JSON.stringify(x)}),
+  customizeFramework:(id:string,x:{criteria:FrameworkCriterion[];reason:string;weight_profile?:string}):Promise<CriteriaFrameworkVersion>=>req(`/cases/${id}/criteria/customize`,{method:'POST',body:JSON.stringify(x)}),
+  acceptFramework:(id:string,versionId:number):Promise<CriteriaFrameworkVersion>=>req(`/cases/${id}/criteria/versions/${versionId}/accept`,{method:'POST'}),
+  evidencePlan:(id:string):Promise<{case_id:number;plan:EvidencePlanItem[];total_sources_considered:number}>=>req(`/cases/${id}/evidence-plan`),
+
+  // Option Intelligence
+  detectOptions:(id:string,useAi=true):Promise<{concrete_options:DetectedOption[];strategic_options:DetectedOption[];hypothetical_options:DetectedOption[]}>=>req(`/cases/${id}/options/detect`,{method:'POST',body:JSON.stringify({use_ai:useAi})}),
+
   actions:(id:string)=>req(`/cases/${id}/actions`),
   createAction:(id:string,x:any)=>req(`/cases/${id}/actions`,{method:'POST',body:JSON.stringify(x)}),
   updateAction:(id:string,actionId:number,x:any)=>req(`/cases/${id}/actions/${actionId}`,{method:'PATCH',body:JSON.stringify(x)}),
@@ -213,12 +277,14 @@ export const api = {
 
   // Knowledge Fabric
   fabricSources:(caseId?:string,projectId?:string)=>req(`/fabric/sources?${new URLSearchParams({...caseId?{case_id:caseId}:{},...projectId?{project_id:projectId}:{}})}`),
-  fabricAsk:(x:any)=>req('/fabric/ask',{method:'POST',body:JSON.stringify(x)}),
+  fabricAsk:(x:any,signal?:AbortSignal)=>req('/fabric/ask',{method:'POST',body:JSON.stringify(x),signal}),
   fabricUpload:async(file:File,caseId?:string,trust='B',projectId?:string)=>{
     const fd=new FormData(); fd.append('file',file); fd.append('trust_level',trust); if(caseId) fd.append('case_id',caseId); if(projectId)fd.append('project_id',projectId);
     const r=await fetch(`${BASE}/fabric/upload`,{method:'POST',body:fd});
     if(!r.ok) throw new Error(await r.text()); return r.json();
   },
+  updateSource:(sourceId:number,x:{trust_level?:string;title?:string;source_ref?:string;source_owner?:string;source_type?:string;project_id?:number;case_id?:number;reason?:string;reviewed?:boolean})=>req(`/fabric/sources/${sourceId}`,{method:'PATCH',body:JSON.stringify(x)}),
+  sourceHistory:(sourceId:number):Promise<{event_type:string;actor:string;created_at:string;old_values?:Record<string,any>;new_values?:Record<string,any>;reason?:string|null}[]>=>req(`/fabric/sources/${sourceId}/history`),
 
   // Connect + MCP registry
   connectCatalog:()=>req('/connect/catalog'),

@@ -5,6 +5,9 @@ import { useLang } from './LanguageProvider';
 import ScoreProvenanceModal from './ScoreProvenanceModal';
 import ScoreOverrideModal from './ScoreOverrideModal';
 import BusinessScenarios from './BusinessScenarios';
+import CriteriaFrameworkPanel from './CriteriaFrameworkPanel';
+import OptionIntelligencePanel from './OptionIntelligencePanel';
+import EvidencePlanPanel from './EvidencePlanPanel';
 
 const human = (value: string) => value.replaceAll('_', ' ');
 
@@ -176,6 +179,10 @@ export default function DecisionWorkflow({ x, onChange }: { x: QCase; onChange: 
         </div>
       )}
 
+      <CriteriaFrameworkPanel x={x} onAccepted={onChange} />
+      <OptionIntelligencePanel x={x} onAccepted={onChange} />
+      {x.scoring_criteria && x.scoring_criteria.length > 0 && <EvidencePlanPanel x={x} />}
+
       {/* Interactive Decision Scoring & Provenance Matrix */}
       {scoredOptions.length > 0 && criteria.length > 0 && (
         <section className="card qualityPanel space-y-3">
@@ -184,7 +191,7 @@ export default function DecisionWorkflow({ x, onChange }: { x: QCase; onChange: 
               <span className="kicker">{t('مصفوفة القرار وسجل الإسناد الحسابي', 'Decision Matrix & Score Provenance')}</span>
               <h2>{t('انقر على أي درجة لفحص التعليل وسجل الأدلة والتعديل البشري', 'Click any score cell to inspect rationale, evidence citations & override')}</h2>
             </div>
-            <span className="badge gold font-mono">v9-provenance</span>
+            <span className="badge gold font-mono">{t('سجل إسناد الدرجات', 'Score Provenance')}</span>
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/30">
@@ -249,7 +256,7 @@ export default function DecisionWorkflow({ x, onChange }: { x: QCase; onChange: 
                       </td>
 
                       <td className="p-3 text-center font-mono font-bold text-white/80">
-                        {isDisqualified ? '—' : `#${opt.rank || optIdx + 1}`}
+                        {isDisqualified ? '—' : (opt.weighted_score === null || opt.weighted_score === undefined) ? t('غير مصنف', 'Not ranked') : (opt.rank ? `#${opt.rank}` : t('غير مصنف', 'Not ranked'))}
                       </td>
 
                       {criteria.map((c: any) => {
