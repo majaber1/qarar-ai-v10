@@ -1,5 +1,15 @@
 const configuredBackend=(process.env.BACKEND_URL??process.env.QARAR_BACKEND_URL)?.replace(/\/$/,'');
 
+type SafeBackendHealth={
+  version?:string;
+  ai_enabled?:boolean;
+  provider?:string;
+  database?:string;
+  object_storage?:string;
+  storage_provider?:string;
+  auth?:string;
+};
+
 export async function GET(){
   if(!configuredBackend){
     return Response.json({
@@ -10,15 +20,37 @@ export async function GET(){
     },{status:503,headers:{'Cache-Control':'no-store'}});
   }
   try{
-    const response=await fetch(`${configuredBackend}/readyz`,{
-      cache:'no-store',
-      signal:AbortSignal.timeout(5000),
-    });
+    const [readyResponse,healthResponse]=await Promise.all([
+      fetch(`${configuredBackend}/api/readyz`,{
+        cache:'no-store',
+        signal:AbortSignal.timeout(5000),
+      }),
+      fetch(`${configuredBackend}/api/health`,{
+        cache:'no-store',
+        signal:AbortSignal.timeout(5000),
+      }).catch(()=>null),
+    ]);
+
+    let backendHealth:SafeBackendHealth|undefined;
+    if(healthResponse?.ok){
+      const raw=await healthResponse.json().catch(()=>({})) as Record<string,unknown>;
+      backendHealth={
+        version:typeof raw.version==='string'?raw.version:undefined,
+        ai_enabled:typeof raw.ai_enabled==='boolean'?raw.ai_enabled:undefined,
+        provider:typeof raw.provider==='string'?raw.provider:undefined,
+        database:typeof raw.database==='string'?raw.database:undefined,
+        object_storage:typeof raw.object_storage==='string'?raw.object_storage:undefined,
+        storage_provider:typeof raw.storage_provider==='string'?raw.storage_provider:undefined,
+        auth:typeof raw.auth==='string'?raw.auth:undefined,
+      };
+    }
+
     return Response.json({
-      status:response.ok?'ready':'degraded',
+      status:readyResponse.ok?'ready':'degraded',
       frontend:'ready',
-      backend:response.ok?'ready':'not_ready',
-    },{status:response.ok?200:503,headers:{'Cache-Control':'no-store'}});
+      backend:readyResponse.ok?'ready':'not_ready',
+      backendHealth,
+    },{status:readyResponse.ok?200:503,headers:{'Cache-Control':'no-store'}});
   }catch(error){
     console.error('[deployment-health] backend unreachable',error instanceof Error?error.message:String(error));
     return Response.json({
