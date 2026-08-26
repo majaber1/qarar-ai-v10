@@ -4,28 +4,46 @@
 
 Evidence → Decision Provenance → Mandatory Gates → Business Scenarios → Human Review → Audited Action.
 
-## Public Application
-- **Production URL**: [https://qarar-ai-v10.vercel.app](https://qarar-ai-v10.vercel.app)
-- **Architecture**: Single public product URL for users, demos, and reviewers; Next.js server-side reverse proxy securely binds to internal FastAPI backend (`qarar-ai-backend`).
+## Operational source of truth
+
+Last verified against current repository and public deployment: **2026-08-26**.
+
+| Layer | Canonical source | Current state |
+| --- | --- | --- |
+| Code | `main` in `majaber1/qarar-ai-v10` | V10 Next.js + FastAPI code present |
+| Public app | `https://qarar-ai-v10.vercel.app` | Frontend reachable |
+| Deployment health | `GET /api/deployment-health` | Canonical frontend↔backend runtime check |
+| Backend health | FastAPI `GET /api/health` | Safe configuration summary |
+| Backend readiness | FastAPI `GET /api/readyz` | Database connectivity check |
+| Database | PostgreSQL + pgvector target | Runtime readiness must come from `/api/readyz` |
+| Object storage | local or S3-compatible (`boto3`) | Cloudflare R2 is supported through the S3-compatible path; runtime health determines whether durable storage is actually configured |
+| Architecture | `docs/ARCHITECTURE.md` | Canonical V10 architecture |
+
+**Runtime health overrides prose and old QA reports.** At the start of this 2026-08-26 audit the public deployment-health endpoint returned `frontend=ready` and `backend=unreachable`. A contract bug was found: the frontend probe called `/readyz` while FastAPI exposes `/api/readyz`. The source-of-truth update corrects that path and adds safe backend storage state to health. The production state must be re-read after this change is deployed; do not infer backend/storage readiness from this README alone.
+
+Machine-readable portfolio metadata is stored in `.jaber-dashboard.json` so Jaber Dashboard can synchronize GitHub and runtime facts rather than copying them manually.
+
+## Public application
+
+- **Production URL:** `https://qarar-ai-v10.vercel.app`
+- **Architecture:** single public product URL; Next.js server-side BFF binds to the FastAPI backend through server-only `QARAR_BACKEND_URL` or `BACKEND_URL`.
 
 ## What V10 delivers
 
-V9 elevates Qarar to an authoritative, enterprise Decision Intelligence system with end-to-end score provenance, mandatory disqualification gates, 5 business scenarios, customizable criteria & explicit options, and audited human overrides:
-
-| Area | V9 behavior |
+| Area | V10 behavior |
 |---|---|
-| Evidence → Score Provenance | Every score is traceable to Knowledge Fabric citations, trust ratings (A/B/C/D), confidence, and deterministic calculation steps |
-| Mandatory Gates | Disqualifying thresholds that disqualify non-compliant options while retaining numeric scores for full auditability |
-| Business Scenarios | 5 automated scenario presets (Balanced, Risk & Compliance, Cost, Speed, Strategic Growth) with instant sensitivity diff |
-| Human Review & Overrides | Authorized overrides with mandatory justification, instant deterministic recalculation, and recommendation stale detection |
-| Decision Templates | 5 industry-standard decision templates (Cloud, Cybersecurity MDR, Tender Award, Regional Expansion, AI Portfolio) |
-| Visual Criteria Builder | Interactive visual editor for custom weights, directions, scales, and gate thresholds |
-| Deterministic Authority | Python-based deterministic scoring engine remains 100% authoritative over AI synthesis |
-| Enterprise Security & UI | Tenant isolation, bilingual RTL/LTR, Next.js 16 (App Router), PostgreSQL/Alembic migrations, Playwright E2E coverage |
+| Evidence → Score Provenance | Every score is traceable to evidence citations, trust ratings, confidence factors and deterministic calculation steps |
+| Mandatory Gates | Disqualifying thresholds can eliminate non-compliant options while retaining numeric scores for auditability |
+| Business Scenarios | Automated scenario presets and sensitivity comparison |
+| Human Review & Overrides | Authorized overrides require justification and trigger deterministic recalculation/staleness handling |
+| Decision Templates | Reusable decision templates for common enterprise scenarios |
+| Visual Criteria Builder | Custom weights, directions, scales and gate thresholds |
+| Deterministic Authority | Python scoring remains authoritative over optional AI synthesis |
+| Enterprise Foundation | Tenant isolation, bilingual RTL/LTR, Next.js 16, FastAPI, PostgreSQL/Alembic, pgvector and automated test coverage |
 
 ## Explainable calculation model
 
-Each criterion is stored with a weight, scale, direction (`higher_better` or `lower_better`) and explicit missing-value policy. Raw scores are bounded to the configured scale and normalized to 0–100:
+Each criterion is stored with a weight, scale, direction (`higher_better` or `lower_better`) and explicit missing-value policy. Raw scores are bounded and normalized to 0–100.
 
 `normalized = (bounded_raw - scale_min) / (scale_max - scale_min) × 100`
 
@@ -33,14 +51,51 @@ For `lower_better`, Qarar uses `100 - normalized`. The option score is:
 
 `weighted_score = Σ(normalized_i × weight_i) / Σ(included_weight_i)`
 
-An `incomplete` missing criterion invalidates the score; `exclude` removes its weight from the denominator. Weight totals are normalized to 1. Ties are explicit when the first two scores differ by at most 0.01. Sensitivity recalculates both weights and criterion scores; a leader change or margin below 2 is highly sensitive, a margin below 8 is moderately sensitive, otherwise stable.
+An `incomplete` missing criterion invalidates the score; `exclude` removes its weight from the denominator. Ties and sensitivity are explicit rather than hidden in AI prose.
 
-Confidence is deterministic and excludes uncalibrated model self-confidence. It is the weighted sum of context completeness (15%), evidence coverage (12%), source quality (12%), scoring completeness (18%), option differentiation (10%), clarification resolution (10%), assumption control (8%), conflict control (7%), and sensitivity stability (8%). The API and UI retain the factor values, positive factors, uncertainties, and concrete improvement actions.
+Confidence is deterministic and excludes uncalibrated model self-confidence. The API/UI retain contributing factors, uncertainties and concrete improvement actions.
+
+## Runtime health
+
+Public BFF endpoint:
+
+```text
+GET https://qarar-ai-v10.vercel.app/api/deployment-health
+```
+
+FastAPI endpoints behind the server-side backend binding:
+
+```text
+GET /api/health
+GET /api/readyz
+```
+
+`/api/deployment-health` checks `/api/readyz` and returns a safe allow-list from backend health when available, including database, AI and object-storage state. It does not expose credentials or connection strings.
+
+## Object storage
+
+`backend/app/services/object_storage.py` implements:
+
+- `local` filesystem storage — local-development friendly but ephemeral on serverless production.
+- `s3` / `minio` S3-compatible storage — suitable for durable production object storage.
+
+Cloudflare R2 can be used through the S3-compatible path. Configuration is driven by the backend settings corresponding to:
+
+```text
+OBJECT_STORAGE_PROVIDER
+S3_ENDPOINT_URL
+S3_BUCKET
+S3_ACCESS_KEY
+S3_SECRET_KEY
+S3_REGION
+```
+
+Code support is **not** proof of production configuration. Use health after deployment.
 
 ## Secure quick start
 
-1. Copy `backend/.env.example` to `backend/.env` for local development and replace every sample secret.
-2. For containers, set `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` and `QARAR_API_KEYS_JSON` in your shell or Compose environment.
+1. Copy `backend/.env.example` to `backend/.env` for local development and replace sample secrets.
+2. For containers, set strong database/object-storage/API secrets in the environment.
 3. Apply migrations before starting production services.
 
 ```bash
@@ -68,13 +123,7 @@ docker compose up -d
 
 ## Signed n8n callbacks
 
-Configure the same high-entropy `AUTOMATION_CALLBACK_SECRET` in Qarar and the trusted workflow runtime. The callback sends JSON to `/api/connect/automation/callback/{run_id}` with:
-
-- `X-Qarar-Timestamp`: Unix seconds
-- `X-Qarar-Nonce`: unique value for every attempt
-- `X-Qarar-Signature`: hex HMAC-SHA256 of `timestamp + "." + nonce + "." + raw_body`
-
-Allowed statuses are `executed`, `failed`, and `cancelled`. Signatures outside the configured skew window and reused nonces are rejected.
+Configure the same high-entropy `AUTOMATION_CALLBACK_SECRET` in Qarar and the trusted workflow runtime. Callbacks use timestamp, nonce and HMAC-SHA256 verification. Allowed statuses are `executed`, `failed`, and `cancelled`; stale signatures and reused nonces are rejected.
 
 ## Verification
 
@@ -93,17 +142,10 @@ npm run test:e2e
 npm audit --omit=dev --audit-level=high
 ```
 
-See `docs/ACCELERATOR_READINESS.md` and `docs/QA_QC_REPORT.md` for release evidence and known verification limits.
-
-Current audit and verified baseline: `docs/QARAR_FULL_AUDIT.md` and `docs/BASELINE_TEST_RESULTS.md`. The single public application URL is `https://qarar-ai-v10.vercel.app`, bound server-side to the authenticated FastAPI backend via `QARAR_BACKEND_URL`. The production data target is Neon `neon-bronze-nest` with pgvector enabled. Durable S3-compatible object storage is the remaining production infrastructure dependency; the current backend storage setting is local and therefore ephemeral on Vercel.
+Historical verification evidence remains in `docs/`, including `QARAR_FULL_AUDIT.md`, `BASELINE_TEST_RESULTS.md`, QA/QC and release reports. These are dated evidence; the live health contract is the current runtime authority.
 
 ## Arabic, English, and RTL
 
-The language switcher persists the user's preference locally and applies `lang` plus `dir` to the document. Shared status and urgency labels are localized centrally. UI layout uses logical start/end behavior where direction matters; URLs, IDs, model names, code, and financial values remain readable as LTR islands. When adding copy, provide natural Arabic and English through the shared `useLang()` helpers and test both directions at mobile, tablet, and desktop widths.
-
-## Product audit and release evidence
-
-- `docs/PRODUCT_AUDIT.md` — current module matrix, root causes, resolutions, and external blockers.
-- `docs/RELEASE_REPORT.md` — bilingual UX changes, verification results, known limitations, and deployment readiness.
+The language switcher persists the user's preference and applies `lang` plus `dir`. Shared status and urgency labels are localized centrally. URLs, IDs, model names, code and financial values remain readable as LTR islands where appropriate.
 
 Proprietary — Qarar AI Enterprise Platform.

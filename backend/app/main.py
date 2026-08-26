@@ -45,6 +45,19 @@ def _security_check():
             raise RuntimeError('AUTOMATION_CALLBACK_SECRET is required when automation is enabled')
 
 
+def _storage_health():
+    provider = (settings.object_storage_provider or 'local').lower()
+    if provider in {'s3', 'minio'}:
+        configured = bool(settings.s3_bucket and settings.s3_access_key and settings.s3_secret_key)
+        return {
+            'object_storage': 'configured' if configured else 'not_configured',
+            'storage_provider': provider,
+        }
+    if provider == 'local':
+        return {'object_storage': 'local_ephemeral', 'storage_provider': 'local'}
+    return {'object_storage': 'not_configured', 'storage_provider': provider or 'unknown'}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _security_check()
@@ -91,9 +104,18 @@ def root():
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'version': '10.0.0-beta.1', 'ai_enabled': settings.ai_enabled, 'provider': settings.ai_provider,
-            'database': 'postgresql' if settings.is_postgres else 'sqlite',
-            'knowledge': 'ready', 'mcp_gateway': 'ready', 'automation': 'approval-enforced', 'auth': 'required'}
+    return {
+        'status': 'ok',
+        'version': '10.0.0-beta.1',
+        'ai_enabled': settings.ai_enabled,
+        'provider': settings.ai_provider,
+        'database': 'postgresql' if settings.is_postgres else 'sqlite',
+        **_storage_health(),
+        'knowledge': 'ready',
+        'mcp_gateway': 'ready',
+        'automation': 'approval-enforced',
+        'auth': 'required',
+    }
 
 
 @app.get('/api/readyz')
