@@ -139,6 +139,19 @@ def test_detect_concrete_options_ignores_generic_headings(monkeypatch):
     assert 'Executive Summary' not in labels
 
 
+def test_detect_concrete_options_prefers_explicit_alternative_line(monkeypatch):
+    def fake_chunks(db, tenant_id, source_ids, max_chars=4000):
+        return {1: (
+            'QARAR SYNTHETIC QA EVIDENCE — NOT REAL CUSTOMER DATA\n'
+            'Alternative: Synthetic Path Alpha\n'
+            'Strength: staged rollout with documented recovery exercises.\n'
+            'Risk: longer transition sequence.\n'
+        )}
+    monkeypatch.setattr(oi, '_chunks_text_by_source', fake_chunks)
+    detected = oi.detect_concrete_options(db=None, tenant_id='t', sources=[_FakeSource(1, 'alpha.txt')])
+    assert [item['label'] for item in detected] == ['Synthetic Path Alpha']
+
+
 def test_strategic_options_excludes_already_present_labels():
     out = oi.strategic_options_for_ontology(existing_labels=['Build in-house'])
     labels = [o['label'] for o in out]

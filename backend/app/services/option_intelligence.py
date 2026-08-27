@@ -36,6 +36,9 @@ STRATEGIC_PATTERNS: list[dict[str, str]] = [
 
 # Candidate product/vendor name: 2-5 Title-Case words.
 _CANDIDATE_RE = re.compile(r'\b([A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+){1,4})\b')
+_LABELED_OPTION_RE = re.compile(
+    r'(?im)^\s*(?:alternative|option|vendor|product)\s*:\s*([^\r\n]{2,120}?)\s*$'
+)
 _PRODUCT_HINTS = ('platform', 'saas', 'solution', 'system', 'suite', 'engine', 'cloud',
                    'software', 'service', 'services', 'managed', 'enterprise', 'build',
                    'custom')
@@ -60,6 +63,13 @@ def _chunks_text_by_source(db, tenant_id: str, source_ids: list[int], max_chars:
 
 
 def _regex_candidates(text: str) -> set[str]:
+    labeled = {
+        match.group(1).strip().rstrip('.,;:')
+        for match in _LABELED_OPTION_RE.finditer(text)
+        if match.group(1).strip()
+    }
+    if labeled:
+        return labeled
     found = set()
     for m in _CANDIDATE_RE.finditer(text):
         phrase = m.group(1).strip()
