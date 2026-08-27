@@ -102,6 +102,7 @@ def root():
             'mcp': settings.mcp_public_base_url.rstrip('/') + '/mcp', 'security': 'authenticated tenant-scoped API'}
 
 
+@app.get('/health', include_in_schema=False)
 @app.get('/api/health')
 def health():
     return {
