@@ -142,7 +142,7 @@ npm run test:e2e
 npm audit --omit=dev --audit-level=high
 ```
 
-Historical verification evidence remains in `docs/`, including `QARAR_FULL_AUDIT.md`, `BASELINE_TEST_RESULTS.md`, QA/QC and release reports. These are dated evidence; the live health contract is the current runtime authority.
+The latest Production QA status is the [2026-08-27 post-Criteria/Option-Intelligence release-gate report](docs/qa/QARAR_FINAL_RELEASE_GATE_2026-08-27.md). Its current verdict is **FAIL / NO-GO** because the two public Production aliases were verified on stale deployment SHAs; the post-feature functional journey remains explicitly `NOT EXECUTED` until both aliases serve the intended release. The 2026-08-22 report and other material in `docs/` remain historical evidence only. Runtime health and immutable deployment metadata remain authoritative over prose.
 
 ## Arabic, English, and RTL
 

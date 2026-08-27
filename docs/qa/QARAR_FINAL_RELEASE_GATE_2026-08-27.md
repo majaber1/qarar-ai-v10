@@ -1,4 +1,4 @@
-# Qarar V10 — Final Release Gate Report
+# Qarar V10 — Post-Criteria/Option-Intelligence Production QA Report
 
 **Date:** 2026-08-27
 
@@ -12,7 +12,7 @@
 
 ## Scope and constraints
 
-This is a new report for the 2026-08-27 final release gate. It does not replace or rewrite earlier QA evidence.
+This is the canonical post-Criteria/Option-Intelligence Production QA report for the 2026-08-27 final release gate. It supersedes the 2026-08-22 report as the latest QA status, but does not rewrite or invalidate that earlier historical evidence.
 
 - Release verification must run against the two public Production aliases above.
 - Database migration `508b9e50613d` was already applied and verified before this run. It was not rerun, and no database credential was requested.
