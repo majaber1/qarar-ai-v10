@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     embedding_dimensions:int=1536
     response_language:str='ar'
     ai_timeout_seconds:float=90
+    ai_request_timeout_cap_seconds:float=25
     ai_max_retries:int=2
     estimated_input_usd_per_million:float=1.25
     estimated_output_usd_per_million:float=10.0

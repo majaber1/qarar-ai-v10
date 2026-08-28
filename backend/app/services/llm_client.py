@@ -19,8 +19,11 @@ class LLMClient:
         from openai import OpenAI
         self.client = OpenAI(
             api_key=settings.ai_api_key,
-            timeout=settings.ai_timeout_seconds,
-            max_retries=settings.ai_max_retries,
+            timeout=min(settings.ai_timeout_seconds, settings.ai_request_timeout_cap_seconds),
+            # BaseAgent already owns the one explicit malformed-response retry. SDK-level
+            # retries can otherwise multiply a single agent call past Vercel's invocation
+            # ceiling and strand the case in `analyzing`.
+            max_retries=0,
         )
 
     @staticmethod
