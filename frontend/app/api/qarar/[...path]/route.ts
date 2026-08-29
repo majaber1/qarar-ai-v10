@@ -23,6 +23,11 @@ async function proxy(req:Request,ctx:{params:Promise<{path:string[]}>}){
   if(contentType)headers.set('content-type',contentType);
   if(accept)headers.set('accept',accept);
   headers.set('X-Qarar-API-Key',key);
+  // Only set for automated preview-to-preview testing (Phase 1B): lets this server-side call
+  // reach a Vercel-protection-enabled backend preview without disabling protection for anyone
+  // else. Absent in production - has no effect there. Uses Vercel's documented "Protection
+  // Bypass for Automation" header, distinct from the interactive share-link mechanism.
+  if(process.env.BACKEND_PROTECTION_BYPASS)headers.set('x-vercel-protection-bypass',process.env.BACKEND_PROTECTION_BYPASS);
 
   const init:any={method:req.method,headers,redirect:'manual',cache:'no-store'};
   if(!['GET','HEAD'].includes(req.method)){

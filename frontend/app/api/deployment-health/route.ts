@@ -1,5 +1,10 @@
 const configuredBackend=(process.env.BACKEND_URL??process.env.QARAR_BACKEND_URL)?.replace(/\/$/,'');
 const backendApi=configuredBackend?(configuredBackend.endsWith('/api')?configuredBackend:`${configuredBackend}/api`):undefined;
+// Only set for automated preview-to-preview testing (Phase 1B): lets this server-side call reach
+// a Vercel-protection-enabled backend preview without disabling protection for anyone else.
+// Absent in production - has no effect there. Uses Vercel's documented "Protection Bypass for
+// Automation" header, distinct from the interactive share-link mechanism.
+const bypassHeaders:Record<string,string>=process.env.BACKEND_PROTECTION_BYPASS?{'x-vercel-protection-bypass':process.env.BACKEND_PROTECTION_BYPASS}:{};
 
 type SafeBackendHealth={
   version?:string;
@@ -23,10 +28,12 @@ export async function GET(){
   try{
     const [readyResponse,healthResponse]=await Promise.all([
       fetch(`${backendApi}/readyz`,{
+        headers:bypassHeaders,
         cache:'no-store',
         signal:AbortSignal.timeout(5000),
       }),
       fetch(`${backendApi}/health`,{
+        headers:bypassHeaders,
         cache:'no-store',
         signal:AbortSignal.timeout(5000),
       }).catch(()=>null),
