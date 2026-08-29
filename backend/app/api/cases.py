@@ -1,4 +1,5 @@
 import json
+import logging
 import queue
 import re
 import threading
@@ -10,6 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from app.core.audit import record_audit
 from app.core.notifications import record_notification
+log = logging.getLogger(__name__)
 from app.core.auth import Principal, current_principal, require_principal, require_roles
 from app.core.database import get_db, SessionLocal
 from app.core.ratelimit import check_ai_rate_limit, check_budget
@@ -332,14 +334,21 @@ def clarify(case_id: int, req: ClarificationAnswers, db: Session = Depends(get_d
     db.commit()
 
     # Answers become organizational evidence (Trust B) so the next analysis run can see them.
-    note = '\n'.join(f'{q}\n{a}' for q, a in req.answers.items())
-    from app.services.object_storage import storage
-    key = storage().put(f'clarification-{case_id}.txt', note.encode('utf-8'))
-    src = KnowledgeSource(tenant_id=principal.tenant_id, case_id=case_id, source_type='clarification',
-                          title=f'PM clarification for case {case_id}', source_ref='clarification-gate',
-                          object_key=key, trust_level='B', status='queued')
-    db.add(src); db.commit(); db.refresh(src)
-    ingest_source(src.id)
+    # Best-effort: the clarification itself already succeeded and committed above, so a storage
+    # failure here (e.g. object storage misconfigured) must not turn a successful clarification
+    # into a misleading 500 to the caller.
+    try:
+        note = '\n'.join(f'{q}\n{a}' for q, a in req.answers.items())
+        from app.services.object_storage import storage
+        key = storage().put(f'clarification-{case_id}.txt', note.encode('utf-8'))
+        src = KnowledgeSource(tenant_id=principal.tenant_id, case_id=case_id, source_type='clarification',
+                              title=f'PM clarification for case {case_id}', source_ref='clarification-gate',
+                              object_key=key, trust_level='B', status='queued')
+        db.add(src); db.commit(); db.refresh(src)
+        ingest_source(src.id)
+    except Exception:
+        db.rollback()
+        log.exception('Failed to persist clarification answers as knowledge fabric evidence for case %s', case_id)
 
     db.refresh(x)
     record_audit(principal.tenant_id, principal.subject, 'case_clarified', auth_type=principal.auth_type,
