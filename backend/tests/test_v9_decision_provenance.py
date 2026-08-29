@@ -14,7 +14,9 @@ def test_generic_decision_templates_endpoint():
     resp = client.get('/api/cases/templates', headers=AUTH_PM)
     assert resp.status_code == 200, resp.text
     templates = resp.json()
-    assert len(templates) == 5
+    # The governed starter library now includes sector and executive templates
+    # in addition to the original five; preserve the original minimum set.
+    assert len(templates) >= 5
     template_ids = {t['id'] for t in templates}
     expected_ids = {
         'cloud_platform_selection',
@@ -23,7 +25,7 @@ def test_generic_decision_templates_endpoint():
         'regional_expansion',
         'ai_portfolio_prioritization'
     }
-    assert template_ids == expected_ids
+    assert expected_ids.issubset(template_ids)
     for t in templates:
         assert 'criteria' in t and len(t['criteria']) >= 4
         assert 'default_options' in t and len(t['default_options']) >= 3

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
+import type {ChangeEvent} from 'react';
 import {api,QCase} from '@/lib/api';
 import {useLang} from './LanguageProvider';
 
@@ -29,6 +30,23 @@ export function Header({x,busy,analyze}:{x:QCase,busy:boolean,analyze:()=>void})
       <span className="badge">{t('المصدر','Source')}: {x.analysis_source||t('لم يُحلل','Not analyzed')}</span>
     </div>
   </section>
+}
+
+export function CaseEvidenceBrowser({caseId}:{caseId:string}){
+  const{t}=useLang();
+  const[items,setItems]=useState<any[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function load(){try{setItems(await api.fabricSources(caseId));setError('')}catch{setError(t('تعذر تحميل ملفات القرار.','Could not load decision files.'))}}
+  useEffect(()=>{load()},[caseId]);
+  async function upload(e:ChangeEvent<HTMLInputElement>){
+    const files=Array.from(e.target.files||[]); if(!files.length)return; setBusy(true);setError('');
+    try{for(const file of files)await api.fabricUpload(file,caseId,'B');await load()}catch{setError(t('تعذر رفع أحد الملفات.','A file could not be uploaded.'))}finally{setBusy(false);e.target.value=''}
+  }
+  return <section className="card caseEvidenceBrowser" aria-label={t('ملفات القرار','Decision files')}>
+    <div className="sectionHead" style={{margin:'0 0 12px'}}><div><span className="kicker">{t('ملفات القرار','DECISION FILES')}</span><h2>{t('تصفح الأدلة من داخل القرار','Browse evidence inside this decision')}</h2></div><label className="btn soft" style={{cursor:'pointer'}}>{busy?t('جارٍ الرفع...','Uploading...'):t('إضافة ملفات','Add files')}<input type="file" multiple hidden onChange={upload} disabled={busy}/></label></div>
+    {error&&<p className="errorBox">{error}</p>}
+    {items.length?<div className="sourceList">{items.map((item:any)=><div className="sourceItem" key={item.id}><span className="sourceIcon">▣</span><div><b>{item.title||item.filename||item.name||t('ملف بدون اسم','Untitled file')}</b><small>{item.source_type||'file'} · {item.trust_level||'B'}</small></div></div>)}</div>:<p className="muted">{t('لا توجد ملفات مرتبطة بعد. أضف ملفًا لتبدأ الأدلة.','No files are linked yet. Add a file to start building evidence.')}</p>}
+    <Link className="btn soft" href={`/knowledge?case=${caseId}`} style={{marginTop:14}}>{t('فتح مكتبة الملفات والأسئلة','Open file library & Q&A')} ←</Link>
+  </section>;
 }
 
 export function ClarificationGate({x,busy,clarify}:{x:QCase,busy:boolean,clarify:(a:Record<string,string>)=>void}){

@@ -96,3 +96,15 @@ python scripts/seed_demo.py  # Creates 4 sample cases with evidence
 ## Required release gates
 
 The repository CI enforces backend tests and compilation, Alembic upgrade/check, frontend typecheck/build/audit, and Compose configuration validation. Production infrastructure still requires operator-supplied credentials; never commit them to the repository.
+
+## Pre-traffic migration checklist (mandatory before directing production traffic to a new backend deployment)
+
+A real production incident (Phase 1B, 2026-08-29) traced an ongoing `HTTP 500` on `GET /api/projects/{id}` to `decision_cases.options` being missing from the production database, even though the migration that adds it had reportedly been run once before. Migrations are never run automatically on deploy — they must be manually re-verified every time, or drift silently returns. Complete every step below before cutting traffic to a new backend deployment:
+
+1. [ ] `DATABASE_URL=<production-url> python -m alembic current` — record the database's current revision(s).
+2. [ ] `python -m alembic heads` — record the repository's head revision(s) (run without `DATABASE_URL` override; this reads the migration scripts, not a database).
+3. [ ] If step 1's output does not exactly match step 2's, run `DATABASE_URL=<production-url> python -m alembic upgrade head` and re-run step 1 to confirm it now matches.
+4. [ ] `DATABASE_URL=<production-url> python backend/scripts/predeploy_check.py` — must print `PREDEPLOY CHECK PASSED` and exit 0. This automates steps 1-3 into a single fail-loud check; run it as the final gate immediately before cutover.
+5. [ ] Record the date, the revision confirmed, and who ran the check in the deployment's release notes/QA doc — the 2026-08-22 QA doc claimed this was already done once and it silently drifted back, so a dated record matters more than a one-time claim.
+
+Do not skip this checklist because "it was already done" — that exact assumption is what caused the incident this checklist exists to prevent.

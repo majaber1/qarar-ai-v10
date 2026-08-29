@@ -58,7 +58,9 @@ def test_approval_record_allows_execution_gate_then_n8n_is_attempted(monkeypatch
     c=create(HA,'Approved execution').json()
     analyzed=client.post(f"/api/cases/{c['id']}/analyze",headers=HA).json()
     option=analyzed['analysis']['options'][0]['id']
-    approved=client.post(f"/api/cases/{c['id']}/approve",headers=HA,json={'option_id':option,'decision_owner':'Owner A'})
+    # Approve with a distinct principal (READER, tenant-a executive) rather than HA (the case
+    # author): approve() now blocks self-approval by the case creator.
+    approved=client.post(f"/api/cases/{c['id']}/approve",headers=READER,json={'option_id':option,'decision_owner':'Owner A'})
     assert approved.status_code==200 and approved.json()['status']=='approved'
     monkeypatch.setattr(settings,'automation_enabled',True)
     monkeypatch.setattr(settings,'automation_require_approval',True)

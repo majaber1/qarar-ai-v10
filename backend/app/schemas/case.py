@@ -1,6 +1,6 @@
 from datetime import date,datetime
 from typing import Any,Literal
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,field_validator
 
 class ScoringCriterion(BaseModel):
     key:str=Field(min_length=1,max_length=80,pattern=r'^[a-zA-Z0-9_-]+$')
@@ -93,3 +93,22 @@ class CaseResponse(BaseModel):
     created_at:datetime
     updated_at:datetime
     model_config=ConfigDict(from_attributes=True)
+
+    @field_validator('pending_clarifications',mode='before')
+    @classmethod
+    def _coerce_pending_clarifications(cls,v):
+        # Historical rows may hold LLM-produced objects (e.g. {'item':...,'impact':...})
+        # instead of plain strings; never let a shape mismatch 500 a read. Fail open.
+        if v is None:
+            return None
+        if not isinstance(v,list):
+            return None
+        out=[]
+        for item in v:
+            if isinstance(item,str):
+                out.append(item)
+            elif isinstance(item,dict):
+                out.append(str(item.get('item') or item.get('description') or item.get('text') or item))
+            else:
+                out.append(str(item))
+        return out

@@ -16,13 +16,16 @@ from app.api.knowledge import router as legacy_knowledge_router
 from app.api.fabric import router as fabric_router
 from app.api.connect import router as connect_router
 from app.api.workspace import router as workspace_router
+from app.api.admin import router as admin_router
+from app.api.notifications import router as notifications_router
 from app.models.knowledge import KnowledgeItem
-from app.models.case import DecisionAction, DecisionCase, DecisionOutcome
+from app.models.case import DecisionAction, DecisionCase, DecisionOutcome, OutcomeContract, OutcomeMeasurement
 from app.models.fabric import KnowledgeSource, KnowledgeChunk, AutomationRun
 from app.models.security import DecisionApproval, AutomationCallbackReceipt
-from app.models.platform import AuditEvent, UsageRecord, CostBudget, MCPServerRegistration, ScanResult
-from app.models.workspace import Project, WorkspaceUser, AccessRequest, UserSession
+from app.models.platform import AuditEvent, UsageRecord, CostBudget, MCPServerRegistration, ScanResult, Notification
+from app.models.workspace import Project, ProjectMember, WorkspaceUser, AccessRequest, UserSession
 from app.services.registry import registry
+from app.services.ai_governance import snapshot as ai_governance_snapshot
 
 configure_logging()
 if settings.environment.lower() in {'development','dev','test'}:
@@ -92,7 +95,7 @@ async def observability_and_rate_limit(request: Request, call_next):
     return response
 
 
-for r in [cases_router, platform_router, legacy_knowledge_router, fabric_router, connect_router, workspace_router]:
+for r in [cases_router, platform_router, legacy_knowledge_router, fabric_router, connect_router, workspace_router, admin_router, notifications_router]:
     app.include_router(r, prefix='/api')
 
 
@@ -129,6 +132,21 @@ def readyz():
         return {'status': 'ready'}
     except Exception as e:
         return JSONResponse({'status': 'not_ready', 'detail': str(e)}, status_code=503)
+
+@app.get('/api/ai/catalog')
+def ai_catalog(principal: Principal = Depends(require_principal)):
+    return {'active': {'provider': settings.ai_provider, 'model': settings.ai_model, 'enabled': settings.ai_enabled},
+            'governance': ai_governance_snapshot(),
+            'providers': [
+                {'id': 'mock', 'label': 'Mock', 'models': [{'id': 'deterministic', 'label': 'Deterministic test engine'}]},
+                {'id': 'gemini', 'label': 'Gemini', 'models': [{'id': 'gemini-3.6-flash', 'label': 'Gemini 3.6 Flash'}, {'id': 'gemini-3.5-flash-lite', 'label': 'Gemini 3.5 Flash Lite'}]},
+                {'id': 'openai', 'label': 'GPT', 'models': [{'id': 'gpt-5.6-luna', 'label': 'GPT-5.6 Luna'}, {'id': 'gpt-5.5', 'label': 'GPT-5.5'}]},
+                {'id': 'anthropic', 'label': 'Claude', 'models': [{'id': 'claude-sonnet', 'label': 'Claude Sonnet'}]},
+            ]}
+
+@app.get('/api/ai/governance')
+def ai_governance(principal: Principal = Depends(require_principal)):
+    return ai_governance_snapshot()
 
 
 @app.get('/api/whoami')

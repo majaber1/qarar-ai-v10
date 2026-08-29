@@ -61,10 +61,10 @@ export default function OperatorDashboard(){
       {state==='error'&&<div className="serviceBanner" role="status"><span>!</span><div><b>{t('الواجهة جاهزة، وخدمة البيانات غير متصلة','Dashboard ready; data service disconnected')}</b><p>{t('شغّل خدمة قرار أو حدّث QARAR_BACKEND_URL لعرض البيانات الحية.','Start the Qarar service or configure QARAR_BACKEND_URL to show live data.')}</p></div><Link href="/api/deployment-health">{t('فحص الاتصال','Check connection')} ↗</Link></div>}
 
       <div className="dashboardKpis" aria-busy={state==='loading'}>
-        <article><span className="kpiIcon blue">◇</span><div><small>{t('المشاريع النشطة','Active projects')}</small><strong>{state==='loading'?'—':projects.filter(p=>p.status!=='archived').length}</strong><em>{t('مساحات عمل مرتبطة','connected workspaces')}</em></div></article>
-        <article><span className="kpiIcon violet">◉</span><div><small>{t('الحالات المفتوحة','Open decisions')}</small><strong>{state==='loading'?'—':metrics.open}</strong><em>{t('قيد التحليل والمتابعة','in analysis and follow-up')}</em></div></article>
-        <article><span className="kpiIcon amber">⌁</span><div><small>{t('تحتاج تدخلك','Need your input')}</small><strong>{state==='loading'?'—':metrics.waiting}</strong><em>{t('أسئلة أو أدلة ناقصة','questions or evidence missing')}</em></div></article>
-        <article><span className="kpiIcon coral">!</span><div><small>{t('أولوية عالية','High priority')}</small><strong>{state==='loading'?'—':metrics.urgent}</strong><em>{t('تحتاج متابعة اليوم','need attention today')}</em></div></article>
+        <Link href="/project" className="kpiCardLink"><article><span className="kpiIcon blue">◇</span><div><small>{t('المشاريع النشطة','Active projects')}</small><strong>{state==='loading'?'—':projects.filter(p=>p.status!=='archived').length}</strong><em>{t('مساحات عمل مرتبطة','connected workspaces')}</em></div></article></Link>
+        <Link href="/project" className="kpiCardLink"><article><span className="kpiIcon violet">◉</span><div><small>{t('الحالات المفتوحة','Open decisions')}</small><strong>{state==='loading'?'—':metrics.open}</strong><em>{t('قيد التحليل والمتابعة','in analysis and follow-up')}</em></div></article></Link>
+        <Link href="/project" className="kpiCardLink"><article><span className="kpiIcon amber">⌁</span><div><small>{t('تحتاج تدخلك','Need your input')}</small><strong>{state==='loading'?'—':metrics.waiting}</strong><em>{t('أسئلة أو أدلة ناقصة','questions or evidence missing')}</em></div></article></Link>
+        <Link href="/project" className="kpiCardLink"><article><span className="kpiIcon coral">!</span><div><small>{t('أولوية عالية','High priority')}</small><strong>{state==='loading'?'—':metrics.urgent}</strong><em>{t('تحتاج متابعة اليوم','need attention today')}</em></div></article></Link>
       </div>
 
       <div className="dashboardLayout">

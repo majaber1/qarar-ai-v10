@@ -1,7 +1,8 @@
 import {cookies} from 'next/headers';
 import {devAutoLoginKey} from '../../../../lib/devAutoLogin';
 
-const BACKEND=(process.env.BACKEND_URL??process.env.QARAR_BACKEND_URL??'http://127.0.0.1:8000/api').replace(/\/$/,'');
+const BACKEND_ROOT=(process.env.BACKEND_URL??process.env.QARAR_BACKEND_URL??'http://127.0.0.1:8000/api').replace(/\/$/,'');
+const BACKEND=BACKEND_ROOT.endsWith('/api')?BACKEND_ROOT:`${BACKEND_ROOT}/api`;
 
 async function sessionKey(){
   const store=await cookies();

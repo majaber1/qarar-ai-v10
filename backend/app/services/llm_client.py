@@ -1,4 +1,7 @@
 from dataclasses import dataclass, asdict
+import json
+import urllib.parse
+import urllib.request
 from app.core.config import settings
 
 @dataclass
@@ -16,15 +19,15 @@ class LLMClient:
     def __init__(self):
         if not settings.ai_api_key:
             raise ValueError('AI_API_KEY is not configured')
-        from openai import OpenAI
-        self.client = OpenAI(
-            api_key=settings.ai_api_key,
-            timeout=min(settings.ai_timeout_seconds, settings.ai_request_timeout_cap_seconds),
-            # BaseAgent already owns the one explicit malformed-response retry. SDK-level
-            # retries can otherwise multiply a single agent call past Vercel's invocation
-            # ceiling and strand the case in `analyzing`.
-            max_retries=0,
-        )
+        self.provider = (settings.ai_provider or 'mock').lower()
+        self.client = None
+        if self.provider in {'openai', 'mock'}:
+            from openai import OpenAI
+            self.client = OpenAI(
+                api_key=settings.ai_api_key,
+                timeout=min(settings.ai_timeout_seconds, settings.ai_request_timeout_cap_seconds),
+                max_retries=0,
+            )
 
     @staticmethod
     def _usage_from_response(response) -> LLMUsage:
@@ -50,11 +53,23 @@ class LLMClient:
         )
 
     def generate_with_meta(self, instructions: str, payload: str) -> tuple[str, dict]:
-        response = self.client.responses.create(
-            model=settings.ai_model,
-            instructions=instructions,
-            input=payload,
-        )
+        if self.provider == 'gemini':
+            body = json.dumps({'system_instruction': {'parts': [{'text': instructions}]},
+                               'contents': [{'role': 'user', 'parts': [{'text': payload}]}],
+                               'generationConfig': {'temperature': 0.2}}).encode('utf-8')
+            url = 'https://generativelanguage.googleapis.com/v1beta/models/' + urllib.parse.quote(settings.ai_model, safe='') + ':generateContent?key=' + urllib.parse.quote(settings.ai_api_key or '')
+            request = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json'}, method='POST')
+            with urllib.request.urlopen(request, timeout=min(settings.ai_timeout_seconds, settings.ai_request_timeout_cap_seconds)) as response:
+                data = json.loads(response.read().decode('utf-8'))
+            parts = (((data.get('candidates') or [{}])[0].get('content') or {}).get('parts') or [])
+            text = ''.join(str(p.get('text', '')) for p in parts).strip()
+            if not text:
+                raise ValueError('Gemini returned no text')
+            usage = data.get('usageMetadata') or {}
+            return text, LLMUsage(input_tokens=int(usage.get('promptTokenCount', 0) or 0), output_tokens=int(usage.get('candidatesTokenCount', 0) or 0), total_tokens=int(usage.get('totalTokenCount', 0) or 0)).to_dict()
+        if self.provider != 'openai':
+            raise ValueError(f'Unsupported AI provider: {self.provider}')
+        response = self.client.responses.create(model=settings.ai_model, instructions=instructions, input=payload)
         return response.output_text, self._usage_from_response(response).to_dict()
 
     def generate(self, instructions: str, payload: str) -> str:

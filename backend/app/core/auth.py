@@ -13,7 +13,7 @@ from app.core.config import settings
 
 # Reference role set. Any string is accepted (the registry is just JSON), but these are the
 # roles Qarar V8's routes and UI actually branch on.
-KNOWN_ROLES = ('executive', 'project_manager', 'analyst', 'developer', 'admin', 'integration_service')
+KNOWN_ROLES = ('executive', 'project_manager', 'analyst', 'developer', 'admin', 'platform_admin', 'integration_service')
 
 
 @dataclass(frozen=True)
@@ -187,6 +187,16 @@ def require_roles(*roles: str):
         _current_principal.set(principal)
         return principal
     return dependency
+
+async def require_platform_admin(
+    x_qarar_api_key: str | None = Header(default=None, alias="X-Qarar-API-Key"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Principal:
+    principal = _authenticate(x_qarar_api_key, authorization)
+    if not principal or 'platform_admin' not in principal.roles:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Platform administrator role required')
+    _current_principal.set(principal)
+    return principal
 
 
 def current_principal() -> Principal:

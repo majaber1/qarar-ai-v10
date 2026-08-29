@@ -69,3 +69,30 @@ class DecisionOutcome(Base):
     next_review_date:Mapped[date|None]=mapped_column(Date,nullable=True,index=True)
     recorded_by:Mapped[str]=mapped_column(String(200))
     created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+
+class OutcomeContract(Base):
+    """Measurable business outcome agreed when an approved decision enters execution."""
+    __tablename__='outcome_contracts_v10'
+    id:Mapped[int]=mapped_column(primary_key=True)
+    tenant_id:Mapped[str]=mapped_column(String(80),index=True)
+    case_id:Mapped[int]=mapped_column(Integer,index=True,unique=True)
+    outcome_name:Mapped[str]=mapped_column(String(250))
+    metric_name:Mapped[str]=mapped_column(String(160))
+    baseline_value:Mapped[float|None]=mapped_column(nullable=True)
+    target_value:Mapped[float|None]=mapped_column(nullable=True)
+    unit:Mapped[str]=mapped_column(String(40),default='unit')
+    owner:Mapped[str]=mapped_column(String(200))
+    review_cadence:Mapped[str]=mapped_column(String(30),default='monthly')
+    status:Mapped[str]=mapped_column(String(30),default='active',index=True)
+    created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc))
+    updated_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),onupdate=lambda:datetime.now(timezone.utc))
+
+class OutcomeMeasurement(Base):
+    __tablename__='outcome_measurements_v10'
+    id:Mapped[int]=mapped_column(primary_key=True)
+    tenant_id:Mapped[str]=mapped_column(String(80),index=True)
+    contract_id:Mapped[int]=mapped_column(Integer,index=True)
+    value:Mapped[float]=mapped_column(nullable=False)
+    note:Mapped[str|None]=mapped_column(Text,nullable=True)
+    measured_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc),index=True)
+    recorded_by:Mapped[str]=mapped_column(String(200))

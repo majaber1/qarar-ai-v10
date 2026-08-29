@@ -6,16 +6,17 @@ from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from app.core.audit import record_audit
-from app.core.auth import Principal, require_principal, require_roles
+from app.core.notifications import record_notification
+from app.core.auth import Principal, current_principal, require_principal, require_roles
 from app.core.database import get_db, SessionLocal
 from app.core.ratelimit import check_ai_rate_limit, check_budget
-from app.models.case import DecisionAction, DecisionCase, DecisionOutcome
+from app.models.case import DecisionAction, DecisionCase, DecisionOutcome, OutcomeContract, OutcomeMeasurement
 from app.models.fabric import KnowledgeSource
 from app.models.security import DecisionApproval
-from app.models.workspace import Project
+from app.models.workspace import Project, ProjectMember
 from app.schemas.case import (
     CaseCreate, CaseResponse, CaseTransitionRequest, CaseUpdate,
     ApprovalRequest, ScoreOverrideRequest
@@ -76,11 +77,61 @@ class OutcomeCreate(BaseModel):
     corrective_action:str|None=None
     next_review_date:date|None=None
 
+class OutcomeContractInput(BaseModel):
+    outcome_name:str=Field(min_length=3,max_length=250)
+    metric_name:str=Field(min_length=2,max_length=160)
+    baseline_value:float|None=None
+    target_value:float|None=None
+    unit:str='unit'
+    owner:str=Field(min_length=2,max_length=200)
+    review_cadence:str='monthly'
+
+class OutcomeMeasurementInput(BaseModel):
+    value:float
+    note:str|None=None
+    measured_at:datetime|None=None
+
 router = APIRouter(prefix='/cases', tags=['cases'])
 
 
-def _case_for_tenant(db: Session, case_id: int, tenant_id: str) -> DecisionCase | None:
-    return db.scalar(select(DecisionCase).where(DecisionCase.id == case_id, DecisionCase.tenant_id == tenant_id))
+def _case_for_tenant(db: Session, case_id: int, tenant_id: str, principal: Principal | None = None) -> DecisionCase | None:
+    case = db.scalar(select(DecisionCase).where(DecisionCase.id == case_id, DecisionCase.tenant_id == tenant_id))
+    if principal is None:
+        try:
+            principal = current_principal()
+        except RuntimeError:
+            pass
+    if not case or principal is None or case.project_id is None:
+        return case
+    members = list(db.scalars(select(ProjectMember).where(
+        ProjectMember.project_id == case.project_id, ProjectMember.tenant_id == tenant_id)).all())
+    if not members:
+        return case  # backwards-compatible legacy projects
+    try:
+        user_id = int(principal.subject.split(':', 1)[1])
+    except (ValueError, IndexError):
+        return None
+    membership = next((m for m in members if m.user_id == user_id), None)
+    return case if membership and membership.access in {'owner', 'editor', 'viewer', 'approver'} else None
+
+
+def _notify_case_event(db: Session, case: DecisionCase, event_type: str, message_ar: str, message_en: str) -> None:
+    """Minimum-viable notification fan-out: always notify the case author, and additionally
+    notify project-level approvers (ProjectMember.access == 'approver') when the case belongs
+    to a project. Never raises - notification delivery must not break the request."""
+    recipients = {case.created_by}
+    if case.project_id is not None:
+        try:
+            members = db.scalars(select(ProjectMember).where(
+                ProjectMember.project_id == case.project_id, ProjectMember.tenant_id == case.tenant_id,
+                ProjectMember.access == 'approver',
+            )).all()
+            recipients.update(f'user:{m.user_id}' for m in members)
+        except Exception:
+            pass
+    for recipient in recipients:
+        record_notification(case.tenant_id, recipient, event_type, message_ar, message_en,
+                             resource_type='case', resource_id=case.id)
 
 
 @router.get('/templates')
@@ -130,12 +181,12 @@ def create_case(p: CaseCreate, db: Session = Depends(get_db), principal: Princip
 @router.get('', response_model=list[CaseResponse])
 def list_cases(db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
     q = select(DecisionCase).where(DecisionCase.tenant_id == principal.tenant_id).order_by(DecisionCase.created_at.desc())
-    return list(db.scalars(q).all())
+    return [case for case in db.scalars(q).all() if _case_for_tenant(db, case.id, principal.tenant_id, principal)]
 
 
 @router.get('/{case_id}', response_model=CaseResponse)
 def get_case(case_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
-    x = _case_for_tenant(db, case_id, principal.tenant_id)
+    x = _case_for_tenant(db, case_id, principal.tenant_id, principal)
     if not x:
         raise HTTPException(404, 'Case not found')
     return x
@@ -202,7 +253,17 @@ def transition_case(case_id: int, payload: CaseTransitionRequest, db: Session = 
     record_audit(principal.tenant_id, principal.subject, 'case_status_changed', auth_type=principal.auth_type,
                  resource_type='case', resource_id=case.id,
                  metadata={'from': previous, 'to': target_status, 'reason': payload.reason})
+    if target_status == 'pending_approval':
+        _notify_case_event(db, case, 'case_sent_for_approval',
+                            f'الحالة "{case.title}" أُرسلت للاعتماد.', f'Case "{case.title}" was sent for approval.')
+    elif target_status == 'rejected':
+        _notify_case_event(db, case, 'case_returned',
+                            f'أُعيدت الحالة "{case.title}" للمزيد من المعلومات. السبب: {payload.reason}',
+                            f'Case "{case.title}" was returned. Reason: {payload.reason}')
     return case
+
+
+_ANALYZABLE_STATUSES = {'draft','open','reopened','ready_for_analysis','needs_information','needs_clarification','recommendation_ready'}
 
 
 @router.post('/{case_id}/analyze', response_model=CaseResponse)
@@ -210,7 +271,7 @@ def analyze(case_id: int, db: Session = Depends(get_db), principal: Principal = 
     x = _case_for_tenant(db, case_id, principal.tenant_id)
     if not x:
         raise HTTPException(404, 'Case not found')
-    if x.status not in {'draft','open','reopened','ready_for_analysis','needs_information','needs_clarification','recommendation_ready'}:
+    if x.status not in _ANALYZABLE_STATUSES:
         raise HTTPException(409,'Case must be reopened before analysis')
     ok, reason = check_budget(principal.tenant_id)
     if not ok:
@@ -218,7 +279,16 @@ def analyze(case_id: int, db: Session = Depends(get_db), principal: Principal = 
     ok, reason = check_ai_rate_limit(principal.subject)
     if not ok:
         raise HTTPException(429, reason)
-    previous=x.status;x.status='analyzing';db.commit()
+    # Atomic compare-and-set: closes the race window where two near-simultaneous requests
+    # both read status='recommendation_ready' before either commit lands and both kick off
+    # duplicate (paid) LLM work.
+    locked = db.execute(update(DecisionCase).where(
+        DecisionCase.id == x.id, DecisionCase.status.in_(_ANALYZABLE_STATUSES),
+    ).values(status='analyzing')).rowcount
+    db.commit()
+    if not locked:
+        raise HTTPException(409, 'Analysis already in progress for this case')
+    db.refresh(x)
     r = analyze_case(x.id, x.title, x.description, x.urgency, x.category, x.language, principal.tenant_id, x.scoring_weights, x.scoring_criteria, options=x.options)
     x.selected_agents=r['selected_agents']; x.skipped_agents=r['skipped_agents']; x.agent_results=r['agent_results']
     x.analysis=r['analysis']; x.audit_log=r['audit_log']; x.analysis_source=r['analysis_source'];x.calculation_metadata=(r['analysis'] or {}).get('calculation_metadata')
@@ -231,7 +301,7 @@ def analyze(case_id: int, db: Session = Depends(get_db), principal: Principal = 
     if unknowns and not x.clarification_answers:
         gate = classify_missing_information(unknowns, principal.tenant_id, x.id)
         if gate['top_questions']:
-            x.pending_clarifications = gate['top_questions']
+            x.pending_clarifications = [str(q) for q in gate['top_questions']]
             x.status = 'needs_clarification'
         else:
             x.status = 'recommendation_ready'
@@ -242,6 +312,9 @@ def analyze(case_id: int, db: Session = Depends(get_db), principal: Principal = 
     record_audit(principal.tenant_id, principal.subject, 'case_analyzed', auth_type=principal.auth_type,
                  resource_type='case', resource_id=x.id,
                  metadata={'selected_agents': r['selected_agents'], 'analysis_source': r['analysis_source'], 'status': x.status})
+    record_notification(principal.tenant_id, x.created_by, 'case_analysis_complete',
+                         f'اكتمل تحليل الحالة "{x.title}".', f'Analysis for case "{x.title}" is complete.',
+                         resource_type='case', resource_id=x.id)
     return x
 
 
@@ -281,7 +354,7 @@ def analyze_stream(case_id: int, principal: Principal = Depends(require_roles('p
         x = _case_for_tenant(db, case_id, tenant_id)
         if not x:
             raise HTTPException(404, 'Case not found')
-        if x.status not in {'draft','open','reopened','ready_for_analysis','needs_information','needs_clarification','recommendation_ready'}:
+        if x.status not in _ANALYZABLE_STATUSES:
             raise HTTPException(409, 'Case must be reopened before analysis')
         ok, reason = check_budget(tenant_id)
         if not ok:
@@ -289,8 +362,13 @@ def analyze_stream(case_id: int, principal: Principal = Depends(require_roles('p
         ok, reason = check_ai_rate_limit(principal.subject)
         if not ok:
             raise HTTPException(429, reason)
-        x.status = 'analyzing'
+        locked = db.execute(update(DecisionCase).where(
+            DecisionCase.id == x.id, DecisionCase.status.in_(_ANALYZABLE_STATUSES),
+        ).values(status='analyzing')).rowcount
         db.commit()
+        if not locked:
+            raise HTTPException(409, 'Analysis already in progress for this case')
+        db.refresh(x)
         case = CaseInput(x.id, x.title, x.description, x.urgency, x.category, x.language, tenant_id,
                          scoring_weights=x.scoring_weights, scoring_criteria=x.scoring_criteria, options=x.options)
 
@@ -313,11 +391,14 @@ def analyze_stream(case_id: int, principal: Principal = Depends(require_roles('p
                     target.score_provenance = result.get('score_provenance')
                     unknowns=(result['analysis'] or {}).get('unknowns') or []
                     gate=classify_missing_information(unknowns,tenant_id,target.id) if unknowns and not target.clarification_answers else {'top_questions':[]}
-                    target.pending_clarifications=gate['top_questions'] or None
+                    target.pending_clarifications=[str(q) for q in gate['top_questions']] or None
                     target.status='needs_clarification' if gate['top_questions'] else 'recommendation_ready'
                     db.commit()
                     record_audit(tenant_id, principal.subject, 'case_analyzed_stream', auth_type=principal.auth_type,
                                  resource_type='case', resource_id=target.id, metadata={'status':target.status})
+                    record_notification(tenant_id, target.created_by, 'case_analysis_complete',
+                                         f'اكتمل تحليل الحالة "{target.title}".', f'Analysis for case "{target.title}" is complete.',
+                                         resource_type='case', resource_id=target.id)
         except Exception as exc:
             emit({'type':'fatal_error','message':str(exc)})
         finally:
@@ -675,6 +756,8 @@ def approve(case_id: int, p: ApprovalRequest, db: Session = Depends(get_db), pri
     if p.option_id not in {o.get('id') for o in x.analysis.get('options', [])}:
         raise HTTPException(400, 'Invalid option')
     if x.status not in {'recommendation_ready','pending_approval'}: raise HTTPException(409,'Case is not ready for approval')
+    if x.created_by == principal.subject:
+        raise HTTPException(403, 'An executive cannot approve a case they authored')
     x.approved_option=p.option_id; x.decision_owner=p.decision_owner; x.due_date=p.due_date; x.status='approved'
     db.add(DecisionApproval(
         tenant_id=principal.tenant_id,
@@ -707,6 +790,9 @@ def approve(case_id: int, p: ApprovalRequest, db: Session = Depends(get_db), pri
     record_audit(principal.tenant_id, principal.subject, 'case_approved', auth_type=principal.auth_type,
                  resource_type='case', resource_id=x.id,
                  metadata={'option_id': p.option_id, 'decision_owner': p.decision_owner})
+    record_notification(principal.tenant_id, x.created_by, 'case_approved',
+                         f'اعتُمدت الحالة "{x.title}".', f'Case "{x.title}" was approved.',
+                         resource_type='case', resource_id=x.id)
     return x
 
 @router.post('/{case_id}/sensitivity')
@@ -768,3 +854,33 @@ def record_outcome(case_id:int,payload:OutcomeCreate,db:Session=Depends(get_db),
     db.add(outcome);db.commit();db.refresh(outcome)
     record_audit(principal.tenant_id,principal.subject,'outcome_recorded',auth_type=principal.auth_type,resource_type='decision_outcome',resource_id=outcome.id,metadata={'case_id':case_id,'result':outcome.result})
     return _action_dict(outcome)
+
+@router.get('/{case_id}/outcome-contract')
+def get_outcome_contract(case_id:int,db:Session=Depends(get_db),principal:Principal=Depends(require_principal)):
+    if not _case_for_tenant(db,case_id,principal.tenant_id): raise HTTPException(404,'Case not found')
+    contract=db.scalar(select(OutcomeContract).where(OutcomeContract.case_id==case_id,OutcomeContract.tenant_id==principal.tenant_id))
+    if not contract: return {'contract':None,'measurements':[]}
+    measurements=db.scalars(select(OutcomeMeasurement).where(OutcomeMeasurement.contract_id==contract.id,OutcomeMeasurement.tenant_id==principal.tenant_id).order_by(OutcomeMeasurement.measured_at.desc())).all()
+    return {'contract':_action_dict(contract),'measurements':[_action_dict(x) for x in measurements]}
+
+@router.put('/{case_id}/outcome-contract')
+def upsert_outcome_contract(case_id:int,payload:OutcomeContractInput,db:Session=Depends(get_db),principal:Principal=Depends(require_roles('project_manager','executive'))):
+    case=_case_for_tenant(db,case_id,principal.tenant_id)
+    if not case or case.status not in {'approved','archived'}: raise HTTPException(409,'Outcome contract requires an approved decision')
+    contract=db.scalar(select(OutcomeContract).where(OutcomeContract.case_id==case_id,OutcomeContract.tenant_id==principal.tenant_id))
+    if contract:
+        for key,value in payload.model_dump().items(): setattr(contract,key,value)
+    else:
+        contract=OutcomeContract(tenant_id=principal.tenant_id,case_id=case_id,**payload.model_dump()); db.add(contract)
+    db.commit();db.refresh(contract)
+    record_audit(principal.tenant_id,principal.subject,'outcome_contract_saved',auth_type=principal.auth_type,resource_type='outcome_contract',resource_id=contract.id,metadata={'case_id':case_id})
+    return _action_dict(contract)
+
+@router.post('/{case_id}/outcome-contract/measurements',status_code=201)
+def add_outcome_measurement(case_id:int,payload:OutcomeMeasurementInput,db:Session=Depends(get_db),principal:Principal=Depends(require_roles('project_manager','executive'))):
+    if not _case_for_tenant(db,case_id,principal.tenant_id): raise HTTPException(404,'Case not found')
+    contract=db.scalar(select(OutcomeContract).where(OutcomeContract.case_id==case_id,OutcomeContract.tenant_id==principal.tenant_id))
+    if not contract: raise HTTPException(409,'Create an outcome contract first')
+    measurement=OutcomeMeasurement(tenant_id=principal.tenant_id,contract_id=contract.id,recorded_by=principal.subject,**payload.model_dump(exclude_none=True)); db.add(measurement);db.commit();db.refresh(measurement)
+    record_audit(principal.tenant_id,principal.subject,'outcome_measurement_recorded',auth_type=principal.auth_type,resource_type='outcome_measurement',resource_id=measurement.id,metadata={'case_id':case_id,'value':payload.value})
+    return _action_dict(measurement)

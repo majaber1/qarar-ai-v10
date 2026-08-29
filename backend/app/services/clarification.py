@@ -9,9 +9,21 @@ _RETRIEVAL_SCORE_THRESHOLD = 0.35
 _MAX_QUESTIONS = 5
 
 
+def _as_text(item) -> str:
+    """LLM-produced 'missing information' entries are sometimes rich objects
+    (e.g. {'item': ..., 'impact': ...}) instead of plain strings. Every downstream
+    consumer (the pending_clarifications DB column and its CaseResponse schema)
+    is a strict list[str], so normalize here rather than let a shape mismatch
+    corrupt stored data and 500 every future read of the case."""
+    if isinstance(item, dict):
+        return str(item.get('item') or item.get('description') or item.get('text') or item)
+    return str(item)
+
+
 def classify_missing_information(missing: list[str], tenant_id: str, case_id: int | None) -> dict:
     auto_retrievable, inferable, human_required = [], [], []
-    for item in missing:
+    for raw in missing:
+        item = _as_text(raw)
         try:
             hits = hybrid_search(item, case_id=case_id, tenant_id=tenant_id, limit=1)
         except Exception:

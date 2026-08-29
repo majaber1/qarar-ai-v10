@@ -10,6 +10,9 @@ from app.services.fabric import hybrid_search
 from app.core.ratelimit import record_usage
 
 class Orchestrator:
+    @staticmethod
+    def _ai_live():
+        return settings.ai_enabled and settings.ai_provider in {'openai', 'gemini'} and bool(settings.ai_api_key)
     def _emit(self, callback, event_type, **payload):
         if callback:
             callback({
@@ -22,18 +25,18 @@ class Orchestrator:
         agent = registry.get(name)
         self._emit(
             callback, 'agent_start', agent=name, display_name=agent.display_name_ar,
-            stage=stage, source='openai' if settings.ai_enabled and settings.ai_provider == 'openai' else 'mock'
+            stage=stage, source=settings.ai_provider if self._ai_live() else 'mock'
         )
 
-        if settings.ai_enabled and settings.ai_provider == 'openai':
+        if self._ai_live():
             result = agent.run(ctx)
             if result.status == 'failed':
                 original_error = result.error
                 result = mock_result(name, ctx.case)
-                result.warnings.append('openai_failed_fallback_used')
+                result.warnings.append(f'{settings.ai_provider}_failed_fallback_used')
                 result.metadata['fallback_reason'] = original_error
             else:
-                result.metadata['analysis_source'] = 'openai'
+                result.metadata['analysis_source'] = settings.ai_provider
         else:
             result = mock_result(name, ctx.case)
 
@@ -157,7 +160,7 @@ class Orchestrator:
             clarifications=evidence_data.get('missing_information', []), assumptions=evidence_data.get('assumptions', []),
             conflicts=critic_data.get('challenges', []), sensitivity=baseline_sensitivity,
         )
-        any_ai = any(r.metadata.get('analysis_source') == 'openai' for r in ctx.results.values())
+        any_ai = any(r.metadata.get('analysis_source') in {'openai', 'gemini'} for r in ctx.results.values())
         total_cost = round(sum(float(x.get('estimated_cost_usd', 0) or 0) for x in audit), 6)
         total_tokens = sum(int(x.get('total_tokens', 0) or 0) for x in audit)
         total_agent_ms = sum(int(x.get('duration_ms', 0) or 0) for x in audit)
@@ -209,7 +212,7 @@ class Orchestrator:
                 },
             },
             'audit_log': audit,
-            'analysis_source': 'openai' if any_ai else 'mock',
+            'analysis_source': settings.ai_provider if any_ai else 'mock',
         }
         self._emit(
             event_callback, 'complete',

@@ -1,4 +1,5 @@
 const configuredBackend=(process.env.BACKEND_URL??process.env.QARAR_BACKEND_URL)?.replace(/\/$/,'');
+const backendApi=configuredBackend?(configuredBackend.endsWith('/api')?configuredBackend:`${configuredBackend}/api`):undefined;
 
 type SafeBackendHealth={
   version?:string;
@@ -21,11 +22,11 @@ export async function GET(){
   }
   try{
     const [readyResponse,healthResponse]=await Promise.all([
-      fetch(`${configuredBackend}/api/readyz`,{
+      fetch(`${backendApi}/readyz`,{
         cache:'no-store',
         signal:AbortSignal.timeout(5000),
       }),
-      fetch(`${configuredBackend}/api/health`,{
+      fetch(`${backendApi}/health`,{
         cache:'no-store',
         signal:AbortSignal.timeout(5000),
       }).catch(()=>null),

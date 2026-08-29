@@ -76,10 +76,11 @@ def _regex_candidates(text: str) -> set[str]:
         words = phrase.split()
         if words[0] in _STOPWORDS:
             continue
-        idx = m.start()
-        window = text[max(0, idx - 40):idx + len(phrase) + 40].lower()
         tail = words[-1].lower()
-        if tail in _PRODUCT_HINTS or any(h in window for h in _PRODUCT_HINTS):
+        # Context-window hints produced severe false positives from tables and headings
+        # (for example "High High CIO" merely because "cloud" appeared nearby).  An
+        # unlabeled concrete candidate must itself end with a product/category hint.
+        if tail in _PRODUCT_HINTS:
             found.add(phrase)
     return found
 

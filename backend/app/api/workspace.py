@@ -10,8 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.audit import record_audit
 from app.core.auth import Principal, require_principal, require_roles
+from app.core.config import settings
 from app.core.database import get_db
-from app.models.workspace import AccessRequest, Project, UserSession, WorkspaceUser
+from app.models.workspace import AccessRequest, PasswordResetToken, Project, ProjectMember, UserSession, WorkspaceUser
 from app.models.case import DecisionCase
 from app.models.fabric import KnowledgeSource
 
@@ -63,11 +64,23 @@ class ProjectUpdate(BaseModel):
     owner:str|None=Field(default=None,min_length=2,max_length=200)
     status:str|None=None
 
+class ProjectMemberCreate(BaseModel):
+    email: str = Field(min_length=5, max_length=320)
+    access: str = Field(default='viewer', pattern=r'^(name_only|viewer|editor|approver)$')
+
 class ProfileUpdate(BaseModel):
     full_name: str = Field(min_length=2, max_length=200)
 
 class PasswordChange(BaseModel):
     current_password: str
+    new_password: str = Field(min_length=12, max_length=200)
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=320)
+    workspace_code: str = Field(min_length=2, max_length=80)
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=20, max_length=500)
     new_password: str = Field(min_length=12, max_length=200)
 
 
@@ -115,6 +128,41 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     record_audit(user.tenant_id, user.email, 'user_login', auth_type='password', resource_type='user', resource_id=user.id)
     return {'token': raw_token, 'expires_in': 28800, 'identity': {'subject': f'user:{user.id}', 'tenant_id': user.tenant_id,
             'roles': [user.role], 'display_name': user.full_name, 'email': user.email, 'auth_type': 'session'}}
+
+@router.post('/auth/password-reset/request')
+def request_password_reset(req: PasswordResetRequest, db: Session = Depends(get_db)):
+    email = str(req.email).strip().lower(); tenant = req.workspace_code.strip().lower()
+    user = db.scalar(select(WorkspaceUser).where(WorkspaceUser.tenant_id == tenant, WorkspaceUser.email == email))
+    result = {'status': 'ok', 'message': 'If the account exists, reset instructions have been prepared.'}
+    if user:
+        raw = secrets.token_urlsafe(40)
+        db.add(PasswordResetToken(user_id=user.id, token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                                  expires_at=datetime.now(timezone.utc) + timedelta(minutes=30)))
+        db.commit()
+        # Development/testing can retrieve the token; production must deliver it by email.
+        if settings.environment != 'production': result['reset_token'] = raw
+    return result
+
+@router.post('/auth/password-reset/confirm')
+def confirm_password_reset(req: PasswordResetConfirm, db: Session = Depends(get_db)):
+    digest = hashlib.sha256(req.token.encode()).hexdigest()
+    row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == digest,
+                                                     PasswordResetToken.used.is_(False)))
+    # SQLite returns ``DateTime`` values without timezone information even
+    # though tokens are written using UTC-aware datetimes.  Normalize the
+    # value before comparing so the real reset flow works on local/dev SQLite
+    # as well as production Postgres.
+    expires_at = row.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not row or expires_at is None or expires_at < datetime.now(timezone.utc):
+        raise HTTPException(400, 'Reset token is invalid or expired')
+    user = db.get(WorkspaceUser, row.user_id)
+    if not user: raise HTTPException(400, 'Reset token is invalid or expired')
+    user.password_hash = _password_hash(req.new_password); row.used = True
+    for session in db.scalars(select(UserSession).where(UserSession.user_id == user.id)).all(): session.revoked = True
+    db.commit(); record_audit(user.tenant_id, user.email, 'password_reset', auth_type='password_reset', resource_type='user', resource_id=user.id)
+    return {'status': 'ok', 'sessions_revoked': True}
 
 
 @router.post('/auth/logout')
@@ -178,7 +226,13 @@ def approve_access(request_id: int, db: Session = Depends(get_db), principal: Pr
 def create_project(req: ProjectCreate, db: Session = Depends(get_db), principal: Principal = Depends(require_roles('project_manager','executive'))):
     project = Project(tenant_id=principal.tenant_id, name=req.name.strip(), objective=req.objective.strip(),
                       owner=req.owner.strip(), created_by=principal.subject)
-    db.add(project); db.commit(); db.refresh(project)
+    db.add(project); db.flush()
+    try:
+        owner_id=int(principal.subject.split(':',1)[1])
+        db.add(ProjectMember(tenant_id=principal.tenant_id, project_id=project.id, user_id=owner_id, access='owner'))
+    except (ValueError, IndexError):
+        pass
+    db.commit(); db.refresh(project)
     record_audit(principal.tenant_id, principal.subject, 'project_created', auth_type=principal.auth_type,
                  resource_type='project', resource_id=project.id, metadata={'name': project.name})
     return project
@@ -193,9 +247,39 @@ def list_projects(db: Session = Depends(get_db), principal: Principal = Depends(
 def get_project(project_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)):
     project = db.scalar(select(Project).where(Project.id == project_id, Project.tenant_id == principal.tenant_id))
     if not project: raise HTTPException(404, 'Project not found')
+    members=list(db.scalars(select(ProjectMember).where(ProjectMember.project_id==project_id,ProjectMember.tenant_id==principal.tenant_id)).all())
+    user_id=None
+    try: user_id=int(principal.subject.split(':',1)[1])
+    except (ValueError, IndexError): pass
+    membership=next((m for m in members if m.user_id==user_id),None)
+    # Legacy projects without memberships remain fully visible. Once memberships
+    # exist, name_only users receive metadata only and no project internals.
+    if members and not membership:
+        return {'id':project.id,'name':project.name,'status':project.status,'visibility':'name_only'}
+    if membership and membership.access=='name_only':
+        return {'id':project.id,'name':project.name,'status':project.status,'visibility':'name_only'}
     cases=list(db.scalars(select(DecisionCase).where(DecisionCase.project_id==project_id,DecisionCase.tenant_id==principal.tenant_id)).all())
     evidence=list(db.scalars(select(KnowledgeSource).where(KnowledgeSource.project_id==project_id,KnowledgeSource.tenant_id==principal.tenant_id,KnowledgeSource.deleted_at.is_(None))).all())
     return {'id':project.id,'name':project.name,'objective':project.objective,'owner':project.owner,'status':project.status,'created_at':project.created_at,'updated_at':project.updated_at,'summary':{'cases':len(cases),'approved_cases':sum(x.status=='approved' for x in cases),'open_cases':sum(x.status not in {'approved','rejected','archived'} for x in cases),'evidence':len(evidence)},'cases':[{'id':x.id,'title':x.title,'status':x.status} for x in cases],'evidence':[{'id':x.id,'title':x.title,'status':x.status,'version':x.version} for x in evidence]}
+
+@router.get('/projects/{project_id}/members')
+def list_project_members(project_id:int, db:Session=Depends(get_db), principal:Principal=Depends(require_principal)):
+    project=db.scalar(select(Project).where(Project.id==project_id,Project.tenant_id==principal.tenant_id))
+    if not project: raise HTTPException(404,'Project not found')
+    rows=db.execute(select(ProjectMember,WorkspaceUser).join(WorkspaceUser,WorkspaceUser.id==ProjectMember.user_id).where(ProjectMember.project_id==project_id,ProjectMember.tenant_id==principal.tenant_id)).all()
+    return [{'user_id':m.user_id,'email':u.email,'full_name':u.full_name,'access':m.access} for m,u in rows]
+
+@router.post('/projects/{project_id}/members', status_code=201)
+def add_project_member(project_id:int, payload:ProjectMemberCreate, db:Session=Depends(get_db), principal:Principal=Depends(require_roles('project_manager','executive'))):
+    project=db.scalar(select(Project).where(Project.id==project_id,Project.tenant_id==principal.tenant_id))
+    if not project: raise HTTPException(404,'Project not found')
+    user=db.scalar(select(WorkspaceUser).where(WorkspaceUser.tenant_id==principal.tenant_id,WorkspaceUser.email==payload.email.strip().lower(),WorkspaceUser.active.is_(True)))
+    if not user: raise HTTPException(404,'Workspace user not found')
+    row=db.scalar(select(ProjectMember).where(ProjectMember.project_id==project_id,ProjectMember.user_id==user.id,ProjectMember.tenant_id==principal.tenant_id))
+    if row: row.access=payload.access
+    else: db.add(ProjectMember(tenant_id=principal.tenant_id,project_id=project_id,user_id=user.id,access=payload.access))
+    db.commit()
+    return {'project_id':project_id,'user_id':user.id,'email':user.email,'access':payload.access}
 
 @router.patch('/projects/{project_id}')
 def update_project(project_id:int,req:ProjectUpdate,db:Session=Depends(get_db),principal:Principal=Depends(require_roles('project_manager','executive'))):

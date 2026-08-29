@@ -5,6 +5,23 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
+class Notification(Base):
+    """Minimum-viable in-app notification. No email/webhook/queue - polled by the frontend
+    header bell. Created at the same lifecycle points record_audit() already logs (sent for
+    approval, returned/rejected, analysis complete, approved)."""
+    __tablename__ = 'notifications_v1'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(80), index=True)
+    recipient: Mapped[str] = mapped_column(String(200), index=True)
+    event_type: Mapped[str] = mapped_column(String(80), index=True)
+    resource_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    message_ar: Mapped[str] = mapped_column(Text)
+    message_en: Mapped[str] = mapped_column(Text)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+
 class AuditEvent(Base):
     """Append-only audit trail. No API route may update or delete rows in this table."""
     __tablename__ = 'audit_events_v6'

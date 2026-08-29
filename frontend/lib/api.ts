@@ -201,19 +201,67 @@ export type AuditEvent = {
   resource_type?:string; resource_id?:number; metadata?:Record<string,any>; created_at:string;
 };
 
+export type QNotification = {
+  id:number; event_type:string; resource_type?:string|null; resource_id?:string|null;
+  message_ar:string; message_en:string; read_at?:string|null; created_at:string;
+};
+
+// Centralized bilingual error mapping (Phase 1B). Raw server text is never suppressed - it is
+// always logged to the console for debugging - but callers get a clear bilingual message instead
+// of a raw stack trace/HTML error page by default. `.messageAr`/`.messageEn` are available for
+// components that want to pick a language explicitly via useLang(); `.message` (from Error)
+// defaults to the English mapping so existing `catch(e){setError(e.message)}` call sites that
+// don't yet read `.messageAr` still show something readable instead of raw server text.
+const STATUS_MESSAGES: Record<number, [string, string]> = {
+  400: ['طلب غير صالح. تحقق من البيانات المدخلة.', 'Invalid request. Check the submitted data.'],
+  401: ['انتهت الجلسة. الرجاء تسجيل الدخول مجددًا.', 'Your session has expired. Please sign in again.'],
+  403: ['ليست لديك الصلاحية للقيام بهذا الإجراء.', 'You do not have permission to perform this action.'],
+  404: ['العنصر المطلوب غير موجود.', 'The requested item was not found.'],
+  409: ['لا يمكن إتمام هذا الإجراء في الحالة الحالية للعنصر.', 'This action cannot be completed in the current state.'],
+  413: ['حجم الملف أكبر من الحد المسموح.', 'The file is larger than the allowed limit.'],
+  415: ['نوع الملف غير مدعوم.', 'This file type is not supported.'],
+  429: ['عدد الطلبات كبير حاليًا. الرجاء المحاولة بعد قليل.', 'Too many requests right now. Please try again shortly.'],
+  500: ['حدث خطأ غير متوقع في الخادم.', 'An unexpected server error occurred.'],
+  502: ['الخدمة غير متاحة مؤقتًا. الرجاء المحاولة لاحقًا.', 'The service is temporarily unavailable. Please try again.'],
+  503: ['الخدمة غير متاحة مؤقتًا. الرجاء المحاولة لاحقًا.', 'The service is temporarily unavailable. Please try again.'],
+};
+
+export class ApiError extends Error {
+  status: number;
+  raw: string;
+  messageAr: string;
+  messageEn: string;
+  constructor(status: number, raw: string){
+    const pair = STATUS_MESSAGES[status] || ['حدث خطأ غير متوقع أثناء الاتصال بالخادم.', 'An unexpected error occurred while contacting the server.'];
+    super(pair[1]);
+    this.name = 'ApiError';
+    this.status = status;
+    this.raw = raw;
+    this.messageAr = pair[0];
+    this.messageEn = pair[1];
+  }
+}
+
+async function throwApiError(r:Response):Promise<never>{
+  const raw = await r.text();
+  // Never suppressed from logs, even though the UI shows a mapped bilingual message.
+  console.error(`API error ${r.status} ${r.url}:`, raw);
+  throw new ApiError(r.status, raw);
+}
+
 async function req(path:string, init?:RequestInit){
   const r = await fetch(BASE + path, {
     ...init,
     headers:{"Content-Type":"application/json", ...(init?.headers||{})},
     cache:"no-store"
   });
-  if(!r.ok) throw new Error(await r.text());
+  if(!r.ok) return throwApiError(r);
   return r.json();
 }
 
 export async function streamAnalyze(id:string,onEvent:(e:any)=>void){
   const r=await fetch(`${BASE}/cases/${id}/analyze-stream`,{method:'POST',headers:{Accept:'application/x-ndjson'}});
-  if(!r.ok) throw new Error(await r.text());
+  if(!r.ok) return throwApiError(r);
   if(!r.body) throw new Error('Streaming response unavailable');
   const reader=r.body.getReader(),dec=new TextDecoder(); let buf='';
   while(true){
@@ -272,7 +320,7 @@ export const api = {
   upload:async(file:File,caseId?:string)=>{
     const fd=new FormData(); fd.append('file',file); if(caseId) fd.append('case_id',caseId);
     const r=await fetch(`${BASE}/knowledge/upload`,{method:'POST',body:fd});
-    if(!r.ok) throw new Error(await r.text()); return r.json();
+    if(!r.ok) return throwApiError(r); return r.json();
   },
 
   // Knowledge Fabric
@@ -281,7 +329,7 @@ export const api = {
   fabricUpload:async(file:File,caseId?:string,trust='B',projectId?:string)=>{
     const fd=new FormData(); fd.append('file',file); fd.append('trust_level',trust); if(caseId) fd.append('case_id',caseId); if(projectId)fd.append('project_id',projectId);
     const r=await fetch(`${BASE}/fabric/upload`,{method:'POST',body:fd});
-    if(!r.ok) throw new Error(await r.text()); return r.json();
+    if(!r.ok) return throwApiError(r); return r.json();
   },
   updateSource:(sourceId:number,x:{trust_level?:string;title?:string;source_ref?:string;source_owner?:string;source_type?:string;project_id?:number;case_id?:number;reason?:string;reviewed?:boolean})=>req(`/fabric/sources/${sourceId}`,{method:'PATCH',body:JSON.stringify(x)}),
   sourceHistory:(sourceId:number):Promise<{event_type:string;actor:string;created_at:string;old_values?:Record<string,any>;new_values?:Record<string,any>;reason?:string|null}[]>=>req(`/fabric/sources/${sourceId}/history`),
@@ -301,4 +349,11 @@ export const api = {
 
   // Readiness
   readyz:()=>req('/readyz'),
+  aiCatalog:()=>req('/ai/catalog'),
+  adminOverview:()=>req('/admin/overview'),
+
+  // Notifications
+  notifications:():Promise<QNotification[]>=>req('/notifications'),
+  unreadNotificationCount:():Promise<{unread:number}>=>req('/notifications/unread-count'),
+  markNotificationRead:(id:number):Promise<QNotification>=>req(`/notifications/${id}/read`,{method:'POST'}),
 };

@@ -1,6 +1,6 @@
 'use client';
 import {useParams} from 'next/navigation';
-import {useCase,Header,ClarificationGate} from '@/components/CaseShell';
+import {useCase,Header,ClarificationGate,CaseEvidenceBrowser} from '@/components/CaseShell';
 import {useLang} from '@/components/LanguageProvider';
 import DecisionWorkflow from '@/components/DecisionWorkflow';
 function List({items}:{items?:string[]}){return <ul>{(items||[]).map((x,i)=><li key={i}>{x}</li>)}</ul>}
@@ -13,6 +13,7 @@ export default function ProjectCaseView(){
   const experts=Object.entries(results).filter(([n])=>!["options","scoring","critic","chief_advisor"].includes(n));
   return <main className="container projectCase">
     <Header x={x} busy={busy} analyze={analyze}/>
+    <CaseEvidenceBrowser caseId={id}/>
     <ClarificationGate x={x} busy={busy} clarify={clarify}/>
     {x.clarification_answers&&Object.keys(x.clarification_answers).length>0&&<section className="card clarificationDone">
       <span className="kicker">{t('الاستيضاحات المقدمة','Clarifications provided')}</span>

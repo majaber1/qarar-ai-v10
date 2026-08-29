@@ -188,6 +188,32 @@ DECISION_TEMPLATES = [
     },
 ]
 
+# Sector starter library: these templates deliberately share a governed,
+# editable criterion shape so a new tenant can start quickly without locking
+# the decision into a hard-coded industry rule.
+def _sector_template(template_id, title_ar, title_en, category, description_ar, options_ar):
+    criteria = [
+        {'key':'impact','name':'الأثر والقيمة','description':'الأثر المتوقع على الأهداف والمؤشرات','weight':0.30,'scale_min':0,'scale_max':100,'direction':'higher_better','missing_policy':'incomplete','is_gate':False},
+        {'key':'financial','name':'التكلفة والقيمة الاقتصادية','description':'التكلفة الكلية والقيمة مقابل الاستثمار','weight':0.20,'scale_min':0,'scale_max':100,'direction':'higher_better','missing_policy':'incomplete','is_gate':False},
+        {'key':'risk','name':'المخاطر والامتثال','description':'المخاطر المتبقية والمتطلبات النظامية','weight':0.20,'scale_min':0,'scale_max':100,'direction':'higher_better','missing_policy':'incomplete','is_gate':True,'gate_min':60.0},
+        {'key':'feasibility','name':'الجاهزية وقابلية التنفيذ','description':'القدرات والموارد والاعتماديات','weight':0.20,'scale_min':0,'scale_max':100,'direction':'higher_better','missing_policy':'incomplete','is_gate':False},
+        {'key':'time','name':'الزمن وسرعة تحقيق القيمة','description':'المدة حتى بدء الأثر (الأسرع أفضل)','weight':0.10,'scale_min':0,'scale_max':100,'direction':'higher_better','missing_policy':'incomplete','is_gate':False},
+    ]
+    return {'id':template_id,'title_ar':title_ar,'title_en':title_en,'category':category,'description_ar':description_ar,'description_en':description_ar,'criteria':criteria,'default_options':[{'id':f'option_{i+1}','title':x,'description':x} for i,x in enumerate(options_ar)],'clarification_questions':['ما النتيجة القابلة للقياس والموعد المستهدف؟','من صاحب القرار ومالك التنفيذ؟']}
+
+DECISION_TEMPLATES.extend([
+    _sector_template('hr_candidate_selection','اختيار المرشح الأنسب','Best Candidate Selection','human_resources','مقارنة المرشحين وفق الكفاءة والملاءمة والتكلفة والجاهزية.',['المرشح أ','المرشح ب','المرشح ج']),
+    _sector_template('procurement_supplier_award','اختيار المورد واعتماد العرض','Supplier Selection & Award','procurement','تقييم عروض الموردين مع بوابات التأهيل والجودة والسعر والمخاطر.',['المورد أ','المورد ب','المورد ج']),
+    _sector_template('portfolio_prioritization','ترتيب أولويات المشاريع','Project Portfolio Prioritization','portfolio','ترتيب المبادرات والمشاريع لتحقيق أكبر أثر ضمن الميزانية والقدرة.',['المشروع أ','المشروع ب','المشروع ج']),
+    _sector_template('investment_opportunity','تقييم فرصة استثمارية','Investment Opportunity Assessment','investment','تقييم العائد والمخاطر والسيولة والملاءمة الاستراتيجية.',['الاستثمار الأساسي','الاستثمار المتوازن','عدم الاستثمار']),
+    _sector_template('build_buy_subscribe','بناء أم شراء أم اشتراك','Build vs Buy vs Subscribe','technology','مقارنة البناء الداخلي والشراء والاشتراك لتحقيق النتيجة بأقل مخاطرة.',['بناء داخلي','شراء منتج','اشتراك SaaS']),
+    _sector_template('operate_outsource_hybrid','التشغيل الداخلي أم الإسناد أم الهجين','Operate In-house vs Outsource','operations','اختيار نموذج التشغيل الأمثل مع وضوح الملكية ومستوى الخدمة.',['تشغيل داخلي','إسناد خارجي','نموذج هجين']),
+    _sector_template('launch_pilot_defer','إطلاق كامل أم تجريبي أم تأجيل','Launch, Pilot or Defer','product','تقييم جاهزية الإطلاق ومخاطره وقيمة البدء التدريجي.',['إطلاق كامل','إطلاق تجريبي','تأجيل مضبوط']),
+    _sector_template('public_service_model','نموذج تقديم الخدمة الحكومية','Government Service Delivery Model','government','اختيار نموذج تقديم خدمة عامة يوازن الأثر والجودة والامتثال.',['تنفيذ حكومي','إسناد متخصص','شراكة عامة-خاصة']),
+    _sector_template('facility_location','اختيار الموقع الأمثل','Facility Location Selection','real_estate','مقارنة مواقع منشأة أو فرع بناءً على الطلب والتكلفة والوصول والتوسع.',['الموقع أ','الموقع ب','الموقع ج']),
+    _sector_template('risk_treatment','اختيار معالجة الخطر','Risk Treatment Decision','risk','اختيار تجنب الخطر أو تخفيفه أو نقله مع قياس الأثر المتبقي.',['تجنب الخطر','تخفيف الخطر','نقل الخطر']),
+])
+
 def _number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None

@@ -20,6 +20,15 @@ export default function ProjectWorkspace(){
   if(error) return <main className="container"><div className="errorBox">{error}</div></main>;
   if(!project) return <main className="container">{t('جارٍ التحميل...','Loading...')}</main>;
 
+  if(project.visibility==='name_only') return <main className="container createFlow">
+    <div className="breadcrumb"><Link href="/project">{t('مساحة المشغّل','Operator workspace')}</Link><span>/</span>{project.name}</div>
+    <header className="createHeader">
+      <span className="pill blue">{t('وصول محدود','Limited access')}</span>
+      <h1>{project.name}</h1>
+      <p>{t('يمكنك رؤية اسم المشروع فقط. اطلب من مالك المشروع منحك عضوية لعرض التفاصيل.','You can see the project name only. Ask the project owner for membership to view details.')}</p>
+    </header>
+  </main>;
+
   const s=project.summary||{};
 
   return <main className="container createFlow">
