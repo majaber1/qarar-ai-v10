@@ -1,8 +1,9 @@
 # Phase 1B — Final Status
 
-**Local source commit:** `4fef267a127ba4312d55922fe23d5c3a18af841d` (branch `phase-1b-hardening`)
-**GitHub push status:** BLOCKED — account `majaber1` suspended (confirmed via `gh auth status` and a direct `git push` 403). Bundle + patch preserved outside the repo at `Recovery-2026-08-28/Staging/phase1b-backup/` for a clean push once resolved.
+**Final local source commit:** `d2507c6` (branch `phase-1b-hardening`, supersedes `06bb2d7` and `4fef267a127ba4312d55922fe23d5c3a18af841d`)
+**GitHub push status:** BLOCKED — account `majaber1` suspended (confirmed via `gh auth status` and a direct `git push` 403). Bundle + patch preserved outside the repo at `Recovery-2026-08-28/Staging/phase1b-backup/` (updated to `d2507c6`) for a clean push once resolved.
 **Deployment method used:** direct Vercel CLI upload (`npx vercel@latest deploy`) from the local working tree, bypassing GitHub entirely. Production was never touched — every deploy in this session used `target: preview` (verified `"target": null` in each deployment response, never `"production"`).
+**Final matched preview pair:** backend `https://qarar-ai-backend-epcytp7y0-20262031.vercel.app`, frontend `https://qarar-ai-v10-h484yz6ww-20262031.vercel.app`.
 
 ## Per-section status
 
@@ -10,7 +11,7 @@
 |---|---|---|
 | 1 | Investigate the HTTP 500 | **PASS** — root cause found (Bug A), fixed, unit-tested, live-confirmed (read path); a second related bug (Bug B, migration drift) and a third newly-found bug (Bug C, clarify() resilience) also fixed |
 | 2 | Deployment consistency | **PASS** — canonical URLs/commit/env declared; Root Directory misconfiguration found and its exact mechanism reproduced live; non-canonical projects inventoried |
-| 3 | Clean-state full journey | **PARTIAL** — new case (not Case 12) run against live preview backend end-to-end through approval; three preview-environment config gaps blocked project creation, evidence upload, and notifications; frontend browser path blocked by SSO |
+| 3 | Clean-state full journey | **PARTIAL** — new case (not Case 12) run against live preview backend end-to-end through approval; preview-environment config gaps blocked project creation, evidence upload, and notifications; frontend browser path reached the signup form past SSO (proven working) but registration submission itself is blocked by a separate, precisely diagnosed Vercel access-secret gap (see below) |
 | 4 | Role enforcement | **PASS** — PM/executive/unauthenticated all correctly gated server-side; self-approval gap found and fixed, unit-tested, partially live-confirmed |
 | 5 | `/developer` audit | **PASS** — no internals exposed to unauthenticated callers (backend-level proof); page itself not re-screenshotted this session |
 | 6 | Document handling | **PARTIAL** — architecture verified from source (real DB FK linkage, MIME/size validation); live upload test blocked by preview storage misconfiguration (config gap, not app bug; production is correctly configured) |
@@ -38,9 +39,9 @@
 ## Remaining blockers (in priority order)
 
 1. **GitHub account suspension** — blocks the normal git-triggered deployment pipeline entirely; needs resolution with GitHub support, outside my ability to act on.
-2. **Vercel SSO on preview URLs** — blocks all browser-based frontend↔backend verification. Single unblocking action: generate a Vercel "Protection Bypass for Automation" secret for the backend project (Project → Settings → Deployment Protection) and share it, or restore GitHub access so production (not SSO-protected) reflects these fixes directly.
-3. **Preview environment configuration gaps** (3, detailed in `PHASE-1B-ARCHITECTURE-VERIFIED.md`) — object storage provider, AI model name, and database migration state. None are code defects; each has an exact, minimal fix documented. The migration fix specifically requires your direct DB credential involvement, per your own standing instruction.
-4. **Production database migration state for Bug B** — not independently re-verified live against the actual production database this session (no production DB access used); a ready-to-run verification/fix procedure is documented in `PHASE-1B-ROOT-CAUSE.md`.
+2. **Vercel "Protection Bypass for Automation" secret missing** — the browser-level SSO wall itself was successfully bypassed this session (real Chrome session, real pages rendered, proven with screenshots). What remains blocked is the frontend's *own server-side* calls to the backend (triggered by any real user action like submitting the signup form), which need this separate, project-level secret sent as the `x-vercel-protection-bypass` header. Confirmed via a direct test that the browser-bypass token does *not* work for this. Code to consume the real secret is already written, committed, and deployed — it needs the actual secret value, generated via Vercel dashboard → `qarar-ai-backend` project → Settings → Deployment Protection → Protection Bypass for Automation.
+3. **Preview environment configuration gaps** — object storage (needs fresh S3 credentials for Preview; `S3_SECRET_KEY` is unreadable by design) and database migration state (needs your direct DB credential involvement, per your own standing instruction) remain open. AI model/provider mismatch was found and fixed this session. None of the three are code defects.
+4. **Production database migration state for Bug B** — not independently re-verified live against the actual production database this session (no production DB access used, and none is retrievable regardless of intent — `DATABASE_URL` is Vercel Secret-type); a ready-to-run verification/fix procedure is documented in `PHASE-1B-ROOT-CAUSE.md`.
 
 ---
 

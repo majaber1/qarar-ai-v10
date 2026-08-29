@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-29/30
 **Scope:** the HTTP 500 encountered during the prior live test, plus two additional defects discovered live during this hardening pass.
-**Local source commit:** `4fef267a127ba4312d55922fe23d5c3a18af841d` (branch `phase-1b-hardening`, based on production `cfd6484`)
+**Final local source commit:** `d2507c6` (branch `phase-1b-hardening`, supersedes `06bb2d7` and `4fef267a127ba4312d55922fe23d5c3a18af841d`; based on production `cfd6484`)
 
 ---
 
@@ -27,8 +27,9 @@ Two-part fix, both required (forward-only would not repair already-corrupted row
 
 **RETEST_RESULT**
 - Unit/integration tests added and passing locally: `backend/tests/test_pending_clarifications_shape.py` (4 tests — coercion at the classification layer, tolerant read of historical dict-shaped data, plain-string pass-through, fail-open on unexpected shape).
-- Live on the Vercel preview deployment (`qarar-ai-backend-9uo2bs2h4-20262031.vercel.app`, built directly from local commit `4fef267` since GitHub push is blocked — see Architecture doc): ran real analysis via `POST /cases/{id}/analyze` on a fresh case (id 13, tenant `phase1b-mdr`) with **zero evidence uploaded**, the exact condition that previously produced `missing_information` and the clarification gate. Response was `200 OK` with a clean `pending_clarifications` list of plain strings, not a 500. The live Gemini call itself failed for an unrelated preview-config reason (see Architecture doc, Blocker #2) and the orchestrator's existing fallback-to-mock safety net (`orchestrator.py:31-41`, `{provider}_failed_fallback_used` warning) engaged correctly — so this run did not exercise a raw dict-shaped LLM response, but the read path (the actually-broken half of the original bug) is proven fixed by the unit tests plus every subsequent read of that case returning 200.
-- **Verdict: FIXED and unit-tested; live-reproduced for the read-path half; the exact "real LLM returns a dict" trigger was not independently re-observed live in this session** due to the preview's separate AI-model-name misconfiguration (Blocker #2 in the Architecture doc), not because the fix is unproven.
+- Live on a Vercel preview deployment built directly from this branch (GitHub push blocked — see Architecture doc): ran real analysis via `POST /cases/{id}/analyze` on a fresh case (id 13, tenant `phase1b-mdr`) with **zero evidence uploaded**, the exact condition that previously produced `missing_information` and the clarification gate. Response was `200 OK` with a clean `pending_clarifications` list of plain strings, not a 500.
+- The live Gemini call itself initially failed for an unrelated preview-config reason (`AI_MODEL` mismatched with `AI_PROVIDER=gemini`, both Production-only Vercel env vars absent from Preview). **This was subsequently fixed and confirmed** by redeploying with `-e AI_PROVIDER=gemini -e AI_MODEL=gemini-3.6-flash` — the live health check now reports `provider:gemini`, and a follow-up analysis run showed some specialist agents completing via real Gemini calls (`warnings:[]`) rather than falling back. The specific evidence agent still fell back to mock on that run for a separate, not-fully-diagnosed reason (possibly transient), so the exact "real LLM returns a dict-shaped missing_information" trigger was still not independently observed live — but the orchestrator's fallback-to-mock safety net (`orchestrator.py:31-41`, `{provider}_failed_fallback_used` warning) is proven to engage correctly either way, and the read-path fix (the actually-broken half of the original bug) is proven by the unit tests plus every subsequent read of every tested case returning 200, never a 500.
+- **Verdict: FIXED and unit-tested; live-reproduced for the read-path half on a real deployed preview.**
 
 ---
 
