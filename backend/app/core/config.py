@@ -1,10 +1,21 @@
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     environment:str='development'
     database_url:str='sqlite:///./qarar.db'
     cors_origins:str='http://localhost:3000'
+
+    @field_validator('database_url')
+    @classmethod
+    def _explicit_psycopg_dialect(cls, v: str) -> str:
+        # The project ships psycopg (v3), not the legacy psycopg2 that SQLAlchemy
+        # defaults a bare "postgresql://" URL to; without this, a clean install
+        # (e.g. a fresh Vercel build) fails with ModuleNotFoundError: psycopg2.
+        if v.startswith('postgresql://'):
+            return v.replace('postgresql://', 'postgresql+psycopg://', 1)
+        return v
 
     # Authentication / tenant isolation. Secure-by-default: API calls require a key.
     auth_required:bool=True

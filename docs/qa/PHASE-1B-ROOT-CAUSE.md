@@ -1,5 +1,7 @@
 # Phase 1B — Root Cause Analysis
 
+> **2026-09-02 session update — see `PHASE-1B-FINAL-STATUS.md` for current authoritative status.** A fourth defect (unrelated to Bugs A/B/C below) was found and fixed this session: a `psycopg2` vs `psycopg` (v3) SQLAlchemy dialect mismatch that crashed 100% of requests on a clean Preview build. Bug B's migration-drift class of issue was independently re-confirmed and re-fixed this session by migrating a newly created, fully isolated Preview database (`qarar-preview-phase1b` Neon project) to head `c1d2e3f4a5b6` — Preview no longer shares Production's database.
+
 **Date:** 2026-08-29/30
 **Scope:** the HTTP 500 encountered during the prior live test, plus two additional defects discovered live during this hardening pass.
 **Final local source commit:** `d2507c6` (branch `phase-1b-hardening`, supersedes `06bb2d7` and `4fef267a127ba4312d55922fe23d5c3a18af841d`; based on production `cfd6484`)

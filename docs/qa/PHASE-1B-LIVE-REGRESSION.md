@@ -1,5 +1,7 @@
 # Phase 1B — Live Regression Matrix
 
+> **2026-09-02 session update — see `PHASE-1B-FINAL-STATUS.md` for current authoritative status.** "Account suspended" below is inaccurate (GitHub access confirmed active this session). A new Case D was run this session against a freshly redeployed, fully isolated Preview stack (own Neon DB, real AI provider): register → login → project → case → clarify → real OpenAI analysis → approve → notifications all passed live; evidence upload/retrieval failed (`SignatureDoesNotMatch`, root-caused to a Vercel "Secret"-type env var being permanently write-only — not a code defect) and remains blocked pending a Cloudflare R2 credential the current session cannot obtain without an interactive login. Full detail in `PHASE-1B-FINAL-STATUS.md`.
+
 **Environment tested:** Vercel preview deployments built directly from local commit `d2507c6` (branch `phase-1b-hardening`, supersedes `06bb2d7` and `4fef267`), via direct Vercel CLI upload (GitHub push blocked — account suspended). **Not production.**
 - Backend preview (final, matched pair): `https://qarar-ai-backend-epcytp7y0-20262031.vercel.app`
 - Frontend preview (final, matched pair): `https://qarar-ai-v10-h484yz6ww-20262031.vercel.app`

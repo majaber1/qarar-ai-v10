@@ -1,8 +1,10 @@
 # Phase 1B — Architecture Verification
 
+> **2026-09-02 session update — see `PHASE-1B-FINAL-STATUS.md` for current authoritative status.** Corrections since this doc was written: GitHub suspension claim below was inaccurate (account is active); Preview and Production previously shared one `DATABASE_URL` (now split — Preview uses an isolated Neon project `qarar-preview-phase1b`); the Root Directory misconfiguration described below is still real and was worked around the same way (`-A <dir>/vercel.json`). A new, unrelated code defect (psycopg2/3 driver mismatch) was found and fixed this session — see `PHASE-1B-FINAL-STATUS.md`. The matched preview pair below is superseded; current pair is backend `qarar-ai-backend-60ap1nasv-20262031.vercel.app` / frontend `qarar-ai-v10-7biq4kix4-20262031.vercel.app`.
+
 **Date:** 2026-08-29/30. **Final local commit: `d2507c6`** (branch `phase-1b-hardening`, supersedes `06bb2d7` and `4fef267`). Every claim below is tagged with how it was established. Do not treat an "INFERRED" line as equivalent to a "VERIFIED" one.
 
-**Final matched preview pair (built from `d2507c6`):**
+**Final matched preview pair (built from `d2507c6`) — superseded, see banner above:**
 - Backend: `https://qarar-ai-backend-epcytp7y0-20262031.vercel.app`
 - Frontend: `https://qarar-ai-v10-h484yz6ww-20262031.vercel.app`
 
