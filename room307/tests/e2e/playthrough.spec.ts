@@ -54,8 +54,9 @@ test.describe("Case 001 — full investigation (English)", () => {
     await expect(tid(page, "challenge-modal")).toBeVisible();
     const proofFor: Record<string, string> = { c_omar_key: "e_key_register", c_omar_desk: "e_lock_memory", c_omar_never_met: "e_hr_file", c_omar_camera: "e_security_audit", c_omar_log: "e_security_audit" };
     await tid(page, `proof-${proofFor[claimId] ?? "e_lock_memory"}`).click();
-    await expect(tid(page, "challenge-verdict")).toBeVisible();
+    await expect(tid(page, "challenge-verdict")).toContainText(/.+/);
     await page.keyboard.press("Escape");
+    await expect(page.locator('[data-testid="challenge-modal"]')).toHaveCount(0);
 
     // Notes persist
     await tid(page, "note-input").fill("Omar's key 02 log does not match the register.");

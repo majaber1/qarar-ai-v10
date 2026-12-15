@@ -177,7 +177,7 @@ export function Interrogation() {
           {messages.map((m) =>
             m.speaker === "detective" ? (
               <div key={m.id} className="line line--detective">
-                {m.evidence ? <span className="evidence-slide">⟶ {l(m.text)}</span> : m.raw}
+                {m.evidence ? <span className="evidence-slide"><span className="flip-rtl" aria-hidden="true">⟶</span> {l(m.text)}</span> : m.raw}
               </div>
             ) : (
               <CharacterLine key={m.id} m={m} ch={ch} animate={m.id === animId} onDone={m.id === animId ? () => setSpeaking(false) : undefined} />

@@ -71,9 +71,10 @@ test("error recovery: failed request shows a banner and retry works", async ({ p
   await page.unroute("**/action");
   await page.route("**/action", (route) => route.abort("failed"));
   await tid(page, "hotspot-h_booth").click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(tid(page, "error-banner")).toBeVisible(); // shown after the client's automatic retries are exhausted
   await page.unroute("**/action");
-  await page.getByRole("alert").getByRole("button").first().click();
+  await tid(page, "error-retry").click();
+  await expect(page.locator('[data-testid="error-banner"]')).toHaveCount(0);
   await tid(page, "hotspot-h_booth").click();
   await expect(tid(page, "search-result")).toBeVisible();
 });

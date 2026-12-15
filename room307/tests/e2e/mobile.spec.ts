@@ -11,6 +11,9 @@ test("mobile: bottom navigation, no horizontal overflow, interrogation works", a
   await openPerson(page, "karim");
   await ask(page, "Where were you last night?");
   await expect(tid(page, "ask-input")).toBeInViewport();
-  const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow2).toBeLessThanOrEqual(1);
+  // No element may extend past the viewport edge (catches overflow hidden inside containers too).
+  const offenders = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".main *")]
+    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && getComputedStyle(el).position !== "fixed"; })
+    .slice(0, 5).map((el) => `${el.tagName}.${el.className}`));
+  expect(offenders).toEqual([]);
 });

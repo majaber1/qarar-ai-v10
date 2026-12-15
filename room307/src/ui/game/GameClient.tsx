@@ -92,7 +92,7 @@ export function GameClient({ id }: { id: string }) {
     if (fresh.some((f) => f.kind === "secret")) audio.sfx("reveal");
     else if (fresh.some((f) => f.kind === "evidence" || f.kind === "contradiction")) audio.sfx("stamp");
     else audio.sfx("paper");
-    setToasts((prev) => [...prev, ...fresh].slice(-5));
+    setToasts((prev) => [...prev, ...fresh].slice(-3));
     for (const f of fresh) setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== f.id)), 6500);
   }, []);
 
@@ -113,6 +113,18 @@ export function GameClient({ id }: { id: string }) {
       setBusy(false);
     }
   }, [id, pushToasts, router, t]);
+
+  // Escape closes the topmost dialog (every modal closes when its backdrop is clicked).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const backs = document.querySelectorAll<HTMLElement>(".modal-back");
+      const top = backs[backs.length - 1];
+      if (top) { e.preventDefault(); top.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const go = useCallback((p: Panel, f?: string) => {
     audio.sfx("click");
@@ -165,7 +177,7 @@ export function GameClient({ id }: { id: string }) {
           </div>
           <div className="deadline" title={t("deadline")} aria-label={t("deadline")}><div style={{ width: `${pct}%` }} /></div>
           <div className="hud__spacer" />
-          <button className="btn btn--small" disabled={busy} data-testid="hint" onClick={async () => {
+          <button className="btn btn--small" disabled={busy} data-testid="hint" aria-label={t("hint")} onClick={async () => {
             const r = await act<{ text: { en: string; ar: string } | null }>({ type: "hint" });
             if (r && !r.outcome?.text) setToasts((p) => [...p, { id: `nh${Date.now()}`, at: 0, kind: "hint", text: { en: t("noHint"), ar: t("noHint") } }]);
           }}><Icon name="hint" className="ev-icon" /> <span className="hide-mobile">{t("hint")}</span></button>
@@ -175,9 +187,9 @@ export function GameClient({ id }: { id: string }) {
         {nav("sidenav")}
         <main className="main">
           {error && (
-            <div className="breakthrough" role="alert" style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", gap: "1rem" }}>
+            <div className="breakthrough" role="alert" data-testid="error-banner" style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", gap: "1rem" }}>
               <span>{error}</span>
-              <button className="btn btn--small" onClick={() => { setError(null); void load(); }}>{t("retry")}</button>
+              <button className="btn btn--small" data-testid="error-retry" onClick={() => { setError(null); void load(); }}>{t("retry")}</button>
             </div>
           )}
           {panel === "hq" && <Briefing />}

@@ -50,7 +50,7 @@ export async function lab(page: Page, ev: string, produces: string) {
   await tid(page, "send-lab").click();
   await expect(page.locator('[data-testid="send-lab"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.locator(".modal-back").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await expect(page.locator('[data-testid="evidence-modal"]')).toHaveCount(0);
   for (let i = 0; i < 6; i++) {
     if (await page.locator(`[data-testid="evidence-${produces}"]`).count()) break;
     await tid(page, "wait-lab").click();
