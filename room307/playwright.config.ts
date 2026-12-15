@@ -21,10 +21,10 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /mobile/ },
   ],
   webServer: {
-    command: `npx next start -p ${PORT}`,
+    command: `node scripts/start.mjs`,
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: false,
     timeout: 120_000,
-    env: { DATABASE_PATH: "test-results/e2e.db", AI_PROVIDER: process.env.E2E_AI_PROVIDER || "demo", AI_BASE_URL: process.env.E2E_AI_BASE_URL || "", AI_MODEL: process.env.E2E_AI_MODEL || "" },
+    env: { PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_PATH: "test-results/e2e.db", AI_PROVIDER: process.env.E2E_AI_PROVIDER || "demo", AI_BASE_URL: process.env.E2E_AI_BASE_URL || "", AI_MODEL: process.env.E2E_AI_MODEL || "" },
   },
 });

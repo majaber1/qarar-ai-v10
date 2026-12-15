@@ -6,13 +6,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { createRequire } from "node:module";
 import type { GameState, TranscriptMessage } from "../engine/types";
 
 type Stmt = { run: (...a: unknown[]) => { changes: number | bigint }; get: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown[] };
 type DB = { exec: (sql: string) => void; prepare: (sql: string) => Stmt; close: () => void };
 
-const req = createRequire(import.meta.url);
 
 let db: DB | null = null;
 
@@ -20,7 +18,8 @@ export function getDb(): DB {
   if (db) return db;
   const file = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "room307.db");
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
-  const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: new (f: string) => DB };
+  // getBuiltinModule keeps bundlers (Turbopack) from rewriting the import.
+  const { DatabaseSync } = (process as unknown as { getBuiltinModule: (m: string) => unknown }).getBuiltinModule("node:sqlite") as { DatabaseSync: new (f: string) => DB };
   db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;

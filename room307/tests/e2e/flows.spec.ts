@@ -13,7 +13,7 @@ test("wrong accusation fails and the real culprit is revealed", async ({ page })
   await tid(page, "accuse-confirm").click();
   await page.waitForURL(/\/report/);
   await expect(tid(page, "rank")).toBeVisible();
-  const score = Number((await tid(page, "score").innerText()).replace(/\D/g, ""));
+  const score = parseInt((await tid(page, "score").innerText()).trim(), 10);
   expect(score).toBeLessThan(30);
   await expect(tid(page, "culprit")).toBeVisible();
 });
@@ -23,7 +23,7 @@ test("save and resume: progress, transcript and memory survive reload and a new 
   await search(page, "suite_307", ["h_bathroom"]);
   await openPerson(page, "karim");
   await ask(page, "What did you and Mr Haddad argue about?");
-  const clock = await tid(page, "clock").innerText();
+  const clock = (await tid(page, "clock").textContent())!;
   await page.reload();
   await expect(tid(page, "clock")).toHaveText(clock);
   const p2 = await context.newPage();

@@ -79,7 +79,7 @@ test.describe("Case 001 — full investigation (English)", () => {
     await page.waitForURL(new RegExp(`/game/${id}/report`));
     await expect(tid(page, "verdict")).toBeVisible();
     await expect(tid(page, "culprit")).toContainText(/Omar/);
-    const score = Number((await tid(page, "score").innerText()).replace(/\D/g, ""));
+    const score = parseInt((await tid(page, "score").innerText()).trim(), 10);
     expect(score).toBeGreaterThanOrEqual(80);
     expect(errors).toEqual([]);
   });
